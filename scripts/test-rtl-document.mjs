@@ -57,7 +57,7 @@ for (let i = 0; i < Math.min(A.length, E.length); i += 1) {
   for (const p of PROPS) if ((A[i].props[p] || "") !== (E[i].props[p] || "")) diffs.push(`${i} <${E[i].tag}> ${p}: «${A[i].props[p] || ""}» вместо «${E[i].props[p] || ""}»`);
 }
 check("каждый элемент как в эталоне (dir, align, стороны)", diffs.length === 0, diffs.slice(0, 6).join("; "));
-check("<html dir=rtl lang=ar>", /<html\b[^>]*\bdir="rtl"[^>]*\blang="ar"|<html\b[^>]*\blang="ar"[^>]*\bdir="rtl"/.test(out));
+check("<html lang=ar> без dir (Samsung режет письмо с dir на html/body/каркасе)", /<html\b[^>]*\blang="ar"/.test(out) && !/<(?:html|body)\b[^>]*\bdir=/.test(out) && !/<body\b[^>]*direction\s*:/.test(out));
 check("тексты не тронуты", (out.match(/[؀-ۿ]+/g) || []).join(" ") === (source.match(/[؀-ۿ]+/g) || []).join(" "));
 check("ссылки и картинки не тронуты",
   JSON.stringify(out.match(/(?:href|src)="[^"]*"/g)) === JSON.stringify(source.match(/(?:href|src)="[^"]*"/g)));
@@ -93,7 +93,7 @@ check("старые режимы не изменились (text)", !/<html\b[^>
   check("иконки слева (bg4–bg7) зеркалены целиком: иконка справа, отступ справа",
     /class="bg4" style="background: url\([^)]+\) right center no-repeat; background-size: 56px;[^"]*padding-right: 70px;/.test(ar)
     && /\.bg5,\.bg6,\.bg7\{background-size:56px;padding-right:70px\}/.test(css7));
-  check("остальное письмо арабизировано", /<html\b[^>]*dir="rtl"/.test(ar) && (ar.match(/ dir="rtl"/g) || []).length > 60);
+  check("остальное письмо арабизировано", /<html\b[^>]*lang="ar"/.test(ar) && (ar.match(/ dir="rtl"/g) || []).length > 60);
   const naive = applyRtl(w7, { mode: "document", keepIllustrations: false });
   check("можно отключить (keepIllustrations: false)", !/dir="ltr"/.test(naive));
 }
@@ -102,9 +102,12 @@ check("старые режимы не изменились (text)", !/<html\b[^>
 {
   const done = '<!doctype html><html dir="rtl" lang="ar"><body><p style="padding-left:10px">مرحبا</p></body></html>';
   let report = null;
-  check("html dir=rtl: document — без изменений", applyRtl(done, { mode: "document", onReport: (r) => { report = r; } }) === done && report?.alreadyRtl === true);
-  check("html dir=rtl: text (авто превью/сборка) — без изменений", applyRtl(done, { mode: "text" }) === done);
-  check("html dir=rtl: mirror — без изменений", applyRtl(done, { mode: "mirror" }) === done);
+  // Старое арабское письмо: повторно не арабизируем, но снимаем dir с html/body/каркаса (Samsung).
+  const fixed = '<!doctype html><html lang="ar"><body><p style="padding-left:10px">مرحبا</p></body></html>';
+  check("html dir=rtl: document — только снят dir с html/body", applyRtl(done, { mode: "document", onReport: (r) => { report = r; } }) === fixed && report?.alreadyRtl === true && report?.frameFixed === true);
+  check("html dir=rtl: text (авто превью/сборка) — только снят dir с html/body", applyRtl(done, { mode: "text" }) === fixed);
+  check("html dir=rtl: mirror — только снят dir с html/body", applyRtl(done, { mode: "mirror" }) === fixed);
+  check("арабское письмо без маркера и без dir на html (MoEngage срезал комментарий) больше не меняется", applyRtl(expected, { mode: "document" }) === expected && applyRtl(out.replace(/<!--retkit-rtl[^>]*-->/, ""), { mode: "document" }) === out.replace(/<!--retkit-rtl[^>]*-->/, ""));
   const marked = applyRtl('<html><body><p style="text-align:left">مرحبا</p></body></html>', { mode: "document" });
   check("маркер document: text не падает и не меняет", applyRtl(marked, { mode: "text" }) === marked);
   const textMarked = applyRtl('<html><body><p style="text-align:left">مرحبا</p></body></html>', { mode: "text" });
