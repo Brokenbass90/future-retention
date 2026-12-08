@@ -11,6 +11,8 @@ import { BUILD_ID } from "../build-id.js";
 const RELAY_TOOLS = new Set([
   "status", "read_email", "write_email", "switch_locale", "find_across_locales", "validator", "lint_locales",
 ]);
+// UCC — только чтение и проверки (RetKit UCC Export: окно связи «🤖 Подключить AI»).
+const UCC_TOOLS = new Set(["status", "read_email", "check_placeholders", "preview_text", "open_check", "list_templates"]);
 
 export function registerRelayRoutes(router, { sendJson, readRequestBody }) {
   const tokenOf = (request) => request.retkitActor?.token || "";
@@ -34,14 +36,16 @@ export function registerRelayRoutes(router, { sendJson, readRequestBody }) {
   });
 
   router.get("/api/relay/status", (request, response) => {
-    sendJson(response, 200, { ok: true, ...relayStatus(tokenOf(request)) });
+    const channel = String(request.query?.channel || new URL(request.url || "/", "http://x").searchParams.get("channel") || "moengage");
+    sendJson(response, 200, { ok: true, ...relayStatus(tokenOf(request), channel === "ucc" ? "ucc" : "moengage") });
   });
 
   router.post("/api/relay/call", async (request, response) => {
     const body = await readRequestBody(request).catch(() => ({}));
     const tool = String(body?.tool || "");
-    if (!RELAY_TOOLS.has(tool)) { sendJson(response, 400, { ok: false, error: `Неизвестная команда RetKit: ${tool}` }); return; }
-    const reply = await callRelay(tokenOf(request), tool, body?.args || {});
+    const ucc = body?.channel === "ucc";
+    if (!(ucc ? UCC_TOOLS : RELAY_TOOLS).has(tool)) { sendJson(response, 400, { ok: false, error: `Неизвестная команда RetKit${ucc ? " (UCC)" : ""}: ${tool}` }); return; }
+    const reply = await callRelay(tokenOf(request), tool, body?.args || {}, ucc ? { channel: "ucc", timeoutMs: 60_000 } : {});
     sendJson(response, 200, reply);
   });
 

@@ -90,6 +90,12 @@ async function toolError(cl, name, args) {
   check("запись помечена как разрушающая", save?.annotations?.destructiveHint === true);
   const list = tools.find((tool) => tool.name === "retkit_list_blocks");
   check("чтение помечено как безопасное", list?.annotations?.readOnlyHint === true);
+  // UCC: только чтение — ни один ucc_* не помечен разрушающим.
+  const uccTools = tools.filter((tool) => tool.name.startsWith("ucc_"));
+  for (const expected of ["ucc_status", "ucc_list_templates", "ucc_read_email", "ucc_check_placeholders", "ucc_preview_text", "ucc_open_check"]) {
+    check(`есть ${expected}`, names.includes(expected));
+  }
+  check("ucc_* только читают", uccTools.length >= 6 && uccTools.every((tool) => tool.annotations?.readOnlyHint === true && !tool.annotations?.destructiveHint));
 }
 
 /* ─── 2. Каталог отдаётся компактно и фильтруется ────────────────────────── */

@@ -5,6 +5,11 @@
 (() => {
   "use strict";
   const RETKIT_ORIGIN = /^https:\/\/dashboard-\d+\.moengage\.com$/;
+  // RetKit UCC Export (0.21+): окно связи, открытое из UCC, работает с каналом "ucc" — только чтение.
+  const UCC_ORIGIN = /^https:\/\/ucc(\.int)?\.iqoption\.com$/;
+  const FROM_UCC = new URLSearchParams(location.search).get("from") === "ucc";
+  const CHANNEL = FROM_UCC ? "ucc" : "moengage";
+  const WHERE = FROM_UCC ? "UCC" : "MoEngage";
   const $ = (id) => document.getElementById(id);
   let target = null;          // окно MoEngage с RetKit
   let targetOrigin = "";
@@ -26,8 +31,8 @@
         "Настройки → Коннекторы → Добавить → «Добавить пользовательский коннектор», Имя: RetKit, URL: адрес выше, Аутентификация: «Без входа» (не «Войти сейчас») → Добавить → Подключить; " +
         "потом новый чат → + → Коннекторы → RetKit.",
       "",
-      "После подключения нужна новая сессия. Проверь, что есть инструменты retkit_* и moengage_*, " +
-        "вызови retkit_studio_guide и moengage_status. Ссылка личная — никуда её не публикуй.",
+      "После подключения нужна новая сессия. Проверь, что есть инструменты retkit_*, moengage_* и ucc_*, " +
+        `вызови retkit_studio_guide и ${FROM_UCC ? "ucc_status" : "moengage_status"}. Ссылка личная — никуда её не публикуй.`,
     ].join("\n");
   }
 
@@ -54,7 +59,7 @@
   $("copyPrompt").addEventListener("click", (e) => link && copy(agentPrompt(link.url), e.currentTarget, "Скопировать для агента"));
 
   window.addEventListener("message", (event) => {
-    if (!RETKIT_ORIGIN.test(event.origin)) return;
+    if (!(FROM_UCC ? UCC_ORIGIN : RETKIT_ORIGIN).test(event.origin)) return;
     const msg = event.data;
     if (!msg || msg.source !== "retkit") return;
     target = event.source; targetOrigin = event.origin; lastSeenRetkit = Date.now();
@@ -62,7 +67,7 @@
     if (msg.type === "status") lastStatus = msg.status || null;
     if (msg.type === "result") {
       fetch("/api/relay/result", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: msg.id, ok: msg.ok === true, result: msg.result, error: msg.error }) }).catch(() => {});
+        body: JSON.stringify({ channel: CHANNEL, id: msg.id, ok: msg.ok === true, result: msg.result, error: msg.error }) }).catch(() => {});
     }
   });
 
@@ -90,27 +95,31 @@
   async function loop() {
     for (;;) {
       if (!retkitAlive()) {
-        show(target ? "RetKit отключился. В RetKit внизу, в панели AI, нажмите «Окно связи»." : "Жду RetKit… Откройте письмо в MoEngage → RetKit → панель AI внизу → «Подключить AI».", false);
+        show(FROM_UCC
+          ? (target ? "RetKit в UCC отключился. В UCC: кнопка RetKit внизу справа → «🤖 Подключить AI»." : "Жду RetKit… Откройте письмо в UCC → кнопка RetKit внизу справа → «🤖 Подключить AI».")
+          : (target ? "RetKit отключился. В RetKit внизу, в панели AI, нажмите «Окно связи»." : "Жду RetKit… Откройте письмо в MoEngage → RetKit → панель AI внизу → «Подключить AI»."), false);
         await new Promise((r) => setTimeout(r, 1500));
         continue;
       }
       const s = lastStatus || {};
-      show(`✓ На связи: ${s.workspaceOpen ? `письмо открыто, локаль ${s.locale || "?"}` : "MoEngage, RetKit закрыт"}`, true);
+      show(FROM_UCC
+        ? `✓ На связи: UCC ${s.env || ""}${s.templateId ? ` · ${s.kind === "preset" ? "пресет" : "письмо"} ${s.templateId}${s.locale ? `, локаль ${s.locale.toUpperCase()}` : ""}` : " · письмо не открыто"} (только чтение)`
+        : `✓ На связи: ${s.workspaceOpen ? `письмо открыто, локаль ${s.locale || "?"}` : "MoEngage, RetKit закрыт"}`, true);
       try {
         const response = await fetch("/api/relay/poll", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ status: lastStatus }) });
+          body: JSON.stringify({ channel: CHANNEL, status: lastStatus }) });
         const data = await response.json();
         const command = data?.command;
         if (command && command.tool === "open_page") {
           // Это команда самому окну связи, а не RetKit в MoEngage.
           showOpenPage(command.args || {});
           fetch("/api/relay/result", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: command.id, ok: true, result: { shown: true } }) }).catch(() => {});
+            body: JSON.stringify({ channel: CHANNEL, id: command.id, ok: true, result: { shown: true } }) }).catch(() => {});
           continue;
         }
         if (command && retkitAlive()) target.postMessage({ source: "retkit-relay", type: "command", ...command }, targetOrigin);
         else if (command) fetch("/api/relay/result", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: command.id, ok: false, error: "Вкладка MoEngage с RetKit закрыта" }) }).catch(() => {});
+          body: JSON.stringify({ channel: CHANNEL, id: command.id, ok: false, error: `Вкладка ${WHERE} с RetKit закрыта` }) }).catch(() => {});
       } catch {
         await new Promise((r) => setTimeout(r, 3000));
       }

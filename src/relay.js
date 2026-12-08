@@ -27,7 +27,7 @@ const relays = new Map();
  * "constructor" (открытая вкладка конструктора). У каждого своя очередь,
  * иначе правка холста могла бы уехать в MoEngage.
  */
-const CHANNELS = new Set(["moengage", "constructor", "workbench"]);
+const CHANNELS = new Set(["moengage", "constructor", "workbench", "ucc"]);
 const keyOf = (token, channel = "moengage") => `${token}:${CHANNELS.has(channel) ? channel : "moengage"}`;
 
 function relayFor(token, channel) {
@@ -104,6 +104,10 @@ export function callRelay(token, tool, args = {}, { timeoutMs = 90_000, channel 
         ? "Конструктор не открыт. Откройте его сами: retkit_open_studio с page=\"constructor\" — у человека в окне связи появится кнопка (или откроется сразу). Без окна связи дайте ему ссылку из ответа retkit_open_studio."
         : channel === "workbench"
         ? "Вкладка «Код» студии не открыта. Откройте её сами: retkit_open_studio с page=\"code\", brand и mail письма."
+        : channel === "ucc"
+        ? "RetKit в UCC не на связи. Попросите человека открыть любое письмо в UCC (ucc.iqoption.com или ucc.int), " +
+          "нажать кнопку RetKit внизу справа → «🤖 Подключить AI» (откроется маленькое окно связи — его не закрывать). " +
+          "Нужен RetKit UCC Export 0.21.0+."
         : "Расширение RetKit не на связи. Попросите человека открыть письмо в MoEngage, " +
           "открыть RetKit и внизу, в панели AI, нажать «Подключить AI» (откроется маленькое окно связи — его не закрывать). В старых версиях RetKit это кнопка «Агент» вверху.",
     });
@@ -114,7 +118,7 @@ export function callRelay(token, tool, args = {}, { timeoutMs = 90_000, channel 
     const timer = setTimeout(() => {
       relay.pending.delete(id);
       relay.queue = relay.queue.filter((item) => item.id !== id);
-      const where = channel === "constructor" ? "Вкладка Конструктора" : channel === "workbench" ? "Вкладка «Код»" : "RetKit в MoEngage";
+      const where = channel === "constructor" ? "Вкладка Конструктора" : channel === "workbench" ? "Вкладка «Код»" : channel === "ucc" ? "RetKit в UCC" : "RetKit в MoEngage";
       resolve({ ok: false, error: `${where} не ответила вовремя (занята сборкой или разбором письма, либо закрыта). Проверьте retkit_studio_status и повторите.` });
     }, timeoutMs);
     relay.pending.set(id, { resolve, timer });

@@ -281,6 +281,7 @@ const SERVER_INSTRUCTIONS = [
   "Состояние студии — retkit_studio_status (первым): что открыто, есть ли несохранённые правки, не нужна ли человеку F5 после деплоя.",
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
+  "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
   "Письмо, открытое у человека в MoEngage, доступно через расширение RetKit: moengage_status (первым) → moengage_read_email → правка → moengage_write_email (с hash из чтения, после согласия человека). Замены во всех локалях — moengage_find_across_locales: вы готовите, нажимает человек. Проверка всех локалей (язык, перевод, пропуски, мусор) — moengage_lint_locales. Сохранение кампании в MoEngage — всегда кнопка человека.",
   "",
   "Чего не делать: не публиковать черновик и не сохранять письмо без подтверждения человека; не трогать письмо, которое студия называет занятым (его сейчас правит человек или другой агент); не выдумывать id блоков и имена слотов — спрашивайте retkit_get_block.",
@@ -1694,6 +1695,111 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async () => asText(await moengage("validator"))
+);
+
+/* ─── Письма UCC (через RetKit UCC Export, только чтение) ─────────────────────
+ *
+ * Окно связи открывает человек в UCC: кнопка RetKit → «🤖 Подключить AI».
+ * Агент читает письма/пресеты UCC (INT или PROD — где открыто окно связи),
+ * проверяет плейсхолдеры и смотрит, как письмо прочитается с тестовыми или
+ * пустыми значениями. Ничего не сохраняет и не меняет в UCC.
+ */
+async function ucc(tool, args = {}) {
+  const reply = await studioFetch("/api/relay/call", { method: "POST", body: { channel: "ucc", tool, args } });
+  if (!reply?.ok) throw new Error(reply?.error || "RetKit в UCC не ответил");
+  return reply.result;
+}
+const uccId = z.union([z.string(), z.number()]).optional().describe("id письма или пресета UCC (из адреса /email-templates/<id>). Без него — открытое у человека.");
+const uccKind = z.enum(["email", "preset"]).optional().describe("email (по умолчанию) или preset.");
+
+server.registerTool(
+  "ucc_status",
+  {
+    title: "UCC: что открыто",
+    description: "На связи ли RetKit в UCC, какой стенд (INT/PROD), какое письмо и локаль открыты. Вызывайте первым. " +
+      "Если не на связи — попросите человека в UCC нажать RetKit → «🤖 Подключить AI».",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async () => asText(await ucc("status"))
+);
+
+server.registerTool(
+  "ucc_list_templates",
+  {
+    title: "UCC: найти письма",
+    description: "Найти письма (или пресеты) UCC по части имени, например «cashback» или «loyalty-program.welcome». " +
+      "Ищет среди последних изменённых (до 1000). Возвращает id, имя, статус и ссылку.",
+    inputSchema: {
+      query: z.string().describe("Часть имени или id."),
+      kind: uccKind,
+      pages: z.number().int().min(1).max(10).optional().describe("Сколько страниц по 100 просмотреть (по умолчанию 5)."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ query, kind, pages }) => asText(await ucc("list_templates", { query, kind: kind || "email", pages }))
+);
+
+server.registerTool(
+  "ucc_read_email",
+  {
+    title: "UCC: письмо со всеми локалями",
+    description: "Письмо UCC: Subject и HTML каждой локали, статусы. Если письмо открыто у человека — открытая локаль " +
+      "берётся из редактора с несохранёнными правками (unsaved: true). html=false — только темы и размеры (быстро).",
+    inputSchema: {
+      id: uccId, kind: uccKind,
+      locale: z.string().optional().describe("Только эта локаль, например en или ar."),
+      html: z.boolean().optional().describe("Отдавать HTML (по умолчанию true)."),
+      max_chars: z.number().int().min(1000).max(200000).optional().describe("Не больше стольких символов HTML на локаль."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ id, kind, locale, html, max_chars }) => asText(await ucc("read_email", { id, kind, locale, html: html !== false, maxChars: max_chars || 60000 }))
+);
+
+server.registerTool(
+  "ucc_check_placeholders",
+  {
+    title: "UCC: проверить плейсхолдеры",
+    description: "Та же проверка, что окно «🧪 Проверить плейсхолдеры»: все локали письма + Subject. Группы: syntax " +
+      "(скобки, пробелы, регистр, опечатки, неизвестные и не верифицированные ключи, секции), contract (ключ не передаётся " +
+      "этому письму, устаревший, пропал из локали), content (пустая локаль, Subject: пусто/пробелы/не переведён), sim " +
+      "(как прочитается при пустом значении — не ошибка). checked.contract=false значит «контракт не проверен», а не «ок». " +
+      "Ошибки показывайте человеку; исправляет он сам в UCC.",
+    inputSchema: { id: uccId, kind: uccKind },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ id, kind }) => asText(await ucc("check_placeholders", { id, kind }))
+);
+
+server.registerTool(
+  "ucc_preview_text",
+  {
+    title: "UCC: как прочитается письмо",
+    description: "Видимый текст письма (и Subject) после подстановки: тестовые значения из словаря, ваши values или " +
+      "mode=empty — все значения пустые. sections включает/выключает {{#секции}}. ⟦…⟧ — ошибка плейсхолдера или " +
+      "значение, которого у пользователя не будет. Так проверяют «Welcome to !» и обрывы фраз.",
+    inputSchema: {
+      id: uccId, kind: uccKind,
+      locale: z.string().optional().describe("Локаль, по умолчанию en."),
+      values: z.record(z.string(), z.any()).optional().describe("Свои значения, например {\"level_name\":\"Platinum\"}."),
+      mode: z.enum(["filled", "empty"]).optional().describe("filled (по умолчанию) или empty."),
+      sections: z.record(z.string(), z.boolean()).optional().describe("Принудительно включить/выключить секции, например {\"cashback_visible\":false}."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ id, kind, locale, values, mode, sections }) => asText(await ucc("preview_text", { id, kind, locale, values, mode, sections }))
+);
+
+server.registerTool(
+  "ucc_open_check",
+  {
+    title: "UCC: открыть окно проверки у человека",
+    description: "Открыть у человека окно «🧪 Проверить плейсхолдеры» на открытом письме — чтобы он увидел ошибки и письмо глазами.",
+    inputSchema: { id: uccId },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ id }) => asText(await ucc("open_check", { id }))
 );
 
 return server;
