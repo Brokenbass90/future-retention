@@ -160,6 +160,7 @@
         if (!state.clients.length) { side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
       } else if (st && (!st.configured || state.showConnect)) {
         if (state.showConnect && st.configured) side.append(btn('← Назад', () => { state.showConnect = false; paintSide(); }));
+        if (!MG()) side.append(h('div', 'padding:9px 10px;margin-bottom:10px;border-radius:10px;background:#1e293b;border:1px solid #334155;color:#cbd5e1;font-size:12px', 'Проще — войти в свой Mailgun через браузер, без ключа. Для этого нужно расширение RetKit UCC Export 0.26.0 или новее в Tampermonkey (обновите его и перезагрузите страницу).'));
         side.append(connectForm());
         return;
       }
