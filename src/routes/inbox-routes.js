@@ -51,6 +51,13 @@ export function registerInboxRoutes(router, { sendJson, readRequestBody, env = p
     const version = await remoteVersion();
     sendJson(response, 200, { ok: true, available: Boolean(version), version, source: 'github', url: RAW });
   });
+  // RetKit for MoEngage с того же диска (соседний файл сборки) — тоже ставится до пуша.
+  router.get('/api/inbox/extension/retkit-moengage.user.js', (request, response) => {
+    const file = path.join(path.dirname(extensionFile), 'retkit-moengage.user.js');
+    if (!fs.existsSync(file)) return sendJson(response, 404, { ok: false, error: 'сборки RetKit for MoEngage на этом компьютере нет' });
+    response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(fs.readFileSync(file));
+  });
   router.get('/api/inbox/extension/retkit-ucc-export.user.js', (request, response) => {
     if (!extInfo().available) return sendJson(response, 404, { ok: false, error: 'сборки расширения на этом компьютере нет' });
     response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
