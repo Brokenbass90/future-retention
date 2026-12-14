@@ -316,7 +316,7 @@
       m.onclick = (e) => { if (e.target === m) m.remove(); };
       const bar = h('div', 'display:flex;gap:10px;align-items:center;color:#fff;margin-bottom:10px;font:600 14px system-ui,sans-serif');
       bar.append(h('span', '', `${code} · ${shot.name}${shot.os ? ` · ${shot.os}` : ''}`), btn('✕', () => m.remove()));
-      m.append(bar, img(shot.full || shot.thumb, 'max-width:min(1000px,95vw);background:#fff;border-radius:6px'));
+      m.append(bar, img(shot.full || shot.thumb, 'width:min(560px,92vw);height:auto;background:#fff;border-radius:6px;flex:0 0 auto'));
       doc.body.appendChild(m);
     }
     function paintRun(r) {
