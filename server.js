@@ -148,6 +148,7 @@ import { registerWorkspaceRoutes } from "./src/routes/workspace-routes.js";
 import { registerMcpRoutes } from "./src/routes/mcp-routes.js";
 import { isMcpHttpRequest, handleMcpHttp } from "./src/routes/mcp-http.js";
 import { registerRelayRoutes } from "./src/routes/relay-routes.js";
+import { registerInboxRoutes } from "./src/routes/inbox-routes.js";
 import { registerWorkingCopyRoutes } from "./src/working-copy.js";
 import { canvasSummaryFrom } from "./src/canvas-summary.js";
 import { registerShotRoutes } from "./src/routes/shot-routes.js";
@@ -247,6 +248,8 @@ registerMcpRoutes(studioRouter, {
 registerShotRoutes(studioRouter, { sendJson, readRequestBody });
 registerLocaleToolsRoutes(studioRouter, { repoRoot: __dirname, sendJson, sendText: (...args) => sendText(...args), readRequestBody });
 registerRelayRoutes(studioRouter, { sendJson, readRequestBody });
+// Инбокс-тесты (Mailgun Inspect): ключ MAILGUN_API_KEY — только здесь, на сервере.
+registerInboxRoutes(studioRouter, { sendJson, readRequestBody, isReadOnly: () => Boolean(studioRuntimeFlags.readOnly) });
 // Версия студии для подписи у логотипа (public/app-version.js): Heroku или localhost.
 studioRouter.get("/api/version", (request, response) => { sendJson(response, 200, { ok: true, ...APP_VERSION }); });
 registerWorkingCopyRoutes(studioRouter, { repoRoot: __dirname, sendJson, readRequestBody });

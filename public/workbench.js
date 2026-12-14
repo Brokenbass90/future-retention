@@ -13416,6 +13416,23 @@ async function agentPlaceholderize({ namespace = '', refLocale = 'en' } = {}) {
     if (bridge?.openMoFromStudio) { bridge.openMoFromStudio(); return; }
     alert(`Перенос в MoEngage: на этой странице (${location.host}) не запущен RetKit UCC Export (нужна версия 0.14+).\n\n1. Tampermonkey → RetKit UCC Export 0.14+ и включён.\n2. В MoEngage откройте письмо на шаге Content (нужен и RetKit for MoEngage).\n3. Обновите страницу (Cmd+Shift+R).`);
   });
+  // «📨 Инбокс-тест»: текущий код письма (все локали) → Mailgun Inspect → скриншоты почтовых клиентов.
+  document.getElementById('inboxTestBtn')?.addEventListener('click', () => {
+    const meta = info();
+    if (!meta) { toast('Откройте письмо — тогда его можно протестировать в почтовых клиентах', 'warning'); return; }
+    if (!window.RetKitInboxTest) { toast('Модуль инбокс-тестов не загрузился — обновите страницу', 'error'); return; }
+    window.RetKitInboxTest.open({
+      title: meta.name || 'письмо',
+      current: state.activeLocale || '',
+      getLocales: async () => {
+        let list = [];
+        try { list = (await allLocales()).locales || []; } catch {}
+        // Письмо без локалей — тестируем то, что сейчас в редакторе.
+        if (!list.length && cm) list = [{ code: 'HTML', subject: meta.name || '', html: cm.getValue() }];
+        return list.map((l) => ({ code: String(l.code || 'HTML'), subject: l.subject || meta.name || '', html: l.html }));
+      },
+    });
+  });
   document.getElementById('toUccBtn')?.addEventListener('click', () => {
     const bridge = window.__retkitUccBridge;
     const meta = info();
