@@ -4931,6 +4931,25 @@ function mountTopbarMenus() {
     if (bridge?.openMoFromStudio) { bridge.openMoFromStudio(); return; }
     alert(`Перенос в MoEngage: на этой странице (${location.host}) не запущен RetKit UCC Export (нужна версия 0.14+).\n\n1. Tampermonkey → RetKit UCC Export 0.14+ и включён.\n2. В MoEngage откройте письмо на шаге Content (нужен и RetKit for MoEngage).\n3. Обновите страницу (Cmd+Shift+R).`);
   });
+  // 📨 Инбокс-тест: то же окно, что в «Коде»; HTML локали собирается только при запуске теста (как «⬇ ZIP»).
+  $("inboxTestBtn")?.addEventListener("click", () => {
+    if (!state.canvas.length) { alert("Соберите письмо на холсте — тогда его можно протестировать в почтовых клиентах."); return; }
+    if (!window.RetKitInboxTest) { alert("Модуль инбокс-тестов не загрузился — обновите страницу."); return; }
+    const api = window.RetKitConstructorLocales;
+    const data = api?.data;
+    const name = $("mailName")?.value?.trim() || data?.name || "письмо";
+    const textForGuess = () => canvasTextSlots().filter((item) => item.group === "content" && ["text", "richtext"].includes(item.kind)).map((item) => String(item.value || "").replace(/<[^>]+>/g, " ")).join(" \n ");
+    const codes = data ? data.order : [api?.guessLocale?.(textForGuess()) || "en"];
+    window.RetKitInboxTest.open({
+      title: name,
+      current: api?.active || codes[0],
+      getLocales: async () => codes.map((code) => ({
+        code: String(code),
+        subject: data?.subjects?.[code] || state.mailSubject || name,
+        load: async () => ({ html: applyConstructorRtl(await buildLocaleHtml(code), code), subject: data?.subjects?.[code] || state.mailSubject || name }),
+      })),
+    });
+  });
   $("exportZipBtn")?.addEventListener("click", () => {
     const api = window.RetKitConstructorLocales;
     if (!api) return;
