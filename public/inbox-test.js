@@ -47,7 +47,7 @@
     const state = { status: null, clients: [], chosen: new Set(), locales: [], chosenLoc: new Set(), runs: [], tab: 'run', timers: [], quota: null, warned: false, mgState: '' };
     // Режим «через вход в свой Mailgun»: его даёт расширение RetKit UCC Export (window.RetKitMailgun).
     const MG = () => root.RetKitMailgun || null;
-    const loginMode = () => !!MG() && !state.useKey;
+    const loginMode = () => !!MG() && !state.useKey && !account();
 
     const wrap = h('div', 'position:fixed;inset:12px;z-index:2147483600;display:flex;flex-direction:column;background:#0b111b;color:#e8eef8;border:1px solid #263246;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.6);font:13px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;text-align:left');
     wrap.id = ID;
@@ -164,7 +164,7 @@
         } else if (!state.clients.length) {
           side.append(h('div', 'color:#8b97ab', 'Проверяю вход в Mailgun…'));
         } else {
-          row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load));
+          row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load), btn('Через API-ключ', () => { state.useKey = true; state.clients = []; state.chosen = new Set(); load(); }));
           side.append(row);
         }
         if (!state.clients.length) { side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
