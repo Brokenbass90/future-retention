@@ -164,6 +164,7 @@
         } else if (!state.clients.length) {
           side.append(h('div', 'color:#8b97ab', 'Проверяю вход в Mailgun…'));
         } else {
+          if (state.extOld) { const u = btn(`⬆ Обновить расширение до ${state.extVersion}`, () => root.open(state.extUrl, '_blank'), true); u.style.width = '100%'; u.style.marginBottom = '8px'; side.append(u); }
           row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load), btn('Через API-ключ', () => { state.useKey = true; state.clients = []; state.chosen = new Set(); load(); }));
           side.append(row);
         }
@@ -387,6 +388,15 @@
     }
     async function loadLogin() {
       state.mgState = '';
+      // На диске сборка новее установленной — предложим обновить одной кнопкой.
+      if (!state.extChecked) {
+        state.extChecked = true;
+        try {
+          const e = await req('/api/inbox/extension');
+          const cmp = (x, y) => { const a = String(x).split('.').map(Number), b = String(y).split('.').map(Number); for (let i = 0; i < 3; i += 1) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0); } return 0; };
+          if (e.available) { state.extUrl = `${base}${e.url}`; state.extVersion = e.version; state.extOld = cmp(e.version, MG().extVersion || '0') > 0; }
+        } catch {}
+      }
       const cached = MG().cached?.();
       if (cached?.clients?.length && !state.clients.length) { applyCatalog(cached); sub.textContent = 'Ваш Mailgun · вход через браузер · обновляю остаток превью…'; paint(); }
       sub.textContent = 'Ваш Mailgun · проверяю вход (фоновая вкладка)…';
