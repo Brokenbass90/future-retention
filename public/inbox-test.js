@@ -125,6 +125,16 @@
       box.append(key, region, go, msg);
       return box;
     }
+    // Расширения нет или оно старое: одна кнопка — Tampermonkey сам предложит обновить.
+    function extensionBox() {
+      const box = h('div', 'padding:10px;margin-bottom:10px;border-radius:10px;background:#1e293b;border:1px solid #3b82f6');
+      box.append(h('div', 'font-weight:700;margin-bottom:4px', 'Войти в свой Mailgun — без ключа'),
+        h('div', 'color:#cbd5e1;font-size:12px;margin-bottom:8px', '1) Нажмите «Обновить расширение» → в Tampermonkey «Обновить». 2) Обновите эту страницу.'));
+      const b = btn('⬆ Обновить расширение', () => root.open(state.extUrl || 'https://raw.githubusercontent.com/Brokenbass90/retkit-moeng/main/dist/retkit-ucc-export.user.js', '_blank'), true);
+      b.style.width = '100%'; box.append(b);
+      if (state.extVersion) box.append(h('div', 'color:#8b97ab;font-size:11px;margin-top:6px', `Версия на этом компьютере: ${state.extVersion}`));
+      return box;
+    }
     function accountLine() {
       const st = state.status;
       const a = account();
@@ -160,7 +170,7 @@
         if (!state.clients.length) { side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
       } else if (st && (!st.configured || state.showConnect)) {
         if (state.showConnect && st.configured) side.append(btn('← Назад', () => { state.showConnect = false; paintSide(); }));
-        if (!MG()) side.append(h('div', 'padding:9px 10px;margin-bottom:10px;border-radius:10px;background:#1e293b;border:1px solid #334155;color:#cbd5e1;font-size:12px', 'Проще — войти в свой Mailgun через браузер, без ключа. Для этого нужно расширение RetKit UCC Export 0.26.0 или новее в Tampermonkey (обновите его и перезагрузите страницу).'));
+        if (!MG()) side.append(extensionBox());
         side.append(connectForm());
         return;
       }
@@ -384,6 +394,10 @@
     }
     async function load() {
       if (loginMode()) return loadLogin();
+      if (!MG() && !state.extChecked) {
+        state.extChecked = true;
+        try { const e = await req('/api/inbox/extension'); if (e.available) { state.extUrl = `${base}${e.url}`; state.extVersion = e.version; } } catch {}
+      }
       state.clients = []; state.chosen = new Set(); state.showConnect = false;
       try {
         try { state.status = await req('/api/inbox/status'); } catch (error) {

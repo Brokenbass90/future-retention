@@ -7,6 +7,8 @@
  *   GET  /api/inbox/tests               → история тестов аккаунта
  *   GET  /api/inbox/tests/<id>          → статус и скриншоты по клиентам
  *   GET  /api/inbox/shot?u=<url>        → скриншот через студию, если прямую ссылку браузер не открывает
+ *   GET  /api/inbox/extension           → есть ли на диске свежая сборка расширения RetKit UCC Export
+ *   GET  /api/inbox/extension/retkit-ucc-export.user.js → её установка в Tampermonkey одним кликом (до пуша)
  *
  * Чей Mailgun: у каждого свой аккаунт и лимит превью. Ключ человек подключает в окне —
  * он хранится только в его браузере и приходит заголовками X-Mailgun-Key / X-Mailgun-Region
@@ -14,11 +16,29 @@
  * (MAILGUN_API_KEY) — запасной, общий, если свой не подключён.
  */
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inboxConfig, createMailgunInspect, createMockInspect, createSpendGuard, InboxTestError } from '../inbox-test.js';
 
 const SHOT_HOSTS = /(^|\.)(mailgun\.net|mailgun\.com|emailonacid\.com|amazonaws\.com|cloudfront\.net)$/i;
 
-export function registerInboxRoutes(router, { sendJson, readRequestBody, env = process.env, fetchImpl = globalThis.fetch, isReadOnly = () => false } = {}) {
+const DEFAULT_EXT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../retkit/retkit-moengage/dist/retkit-ucc-export.user.js');
+
+export function registerInboxRoutes(router, { sendJson, readRequestBody, env = process.env, fetchImpl = globalThis.fetch, isReadOnly = () => false, extensionFile = env.RETKIT_UCC_EXTENSION || DEFAULT_EXT } = {}) {
+  // Свежая сборка расширения с диска (соседний репозиторий retkit-moengage): ставится до пуша.
+  const extInfo = () => {
+    try {
+      const head = fs.readFileSync(extensionFile, 'utf8').slice(0, 2000);
+      return { available: true, version: (head.match(/@version\s+([\d.]+)/) || [])[1] || '' };
+    } catch { return { available: false, version: '' }; }
+  };
+  router.get('/api/inbox/extension', (request, response) => sendJson(response, 200, { ok: true, ...extInfo(), url: '/api/inbox/extension/retkit-ucc-export.user.js' }));
+  router.get('/api/inbox/extension/retkit-ucc-export.user.js', (request, response) => {
+    if (!extInfo().available) return sendJson(response, 404, { ok: false, error: 'сборки расширения на этом компьютере нет' });
+    response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(fs.readFileSync(extensionFile));
+  });
   // Ключ человека (из его браузера) важнее общего из настроек студии.
   const cfg = (request) => {
     const base = inboxConfig(env);
