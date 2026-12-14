@@ -11,6 +11,10 @@
  *     current: 'EN',               // какая локаль выбрана по умолчанию
  *     api: '',                     // адрес студии ('' — эта же страница)
  *     storage: { get(k), set(k, v) }, // где хранить ключ человека (по умолчанию localStorage этого сайта)
+ *     modes: [{ id, label }], mode,  // режим плейсхолдеров (UCC): getLocales(mode) отдаёт локали в этом режиме
+ *     loginOnly: true,             // в расширениях: только вход в свой Mailgun (студии с ключом там нет)
+ *   })
+ *   Локаль может прийти без html, но с load() → { html, subject }: читается только при запуске теста (MoEngage).
  *   })
  *
  * У каждого свой Mailgun: ключ и регион человек подключает в окне. Они хранятся только
@@ -44,12 +48,12 @@
       const b = h('button', `padding:7px 12px;border-radius:9px;border:1px solid ${primary ? '#16a34a' : '#2a3647'};background:${primary ? '#16a34a' : '#161e2c'};color:#e8eef8;font:600 12px system-ui,sans-serif;cursor:pointer`, label);
       b.type = 'button'; b.onclick = on; return b;
     };
-    const state = { status: null, clients: [], chosen: new Set(), locales: [], chosenLoc: new Set(), runs: [], tab: 'run', timers: [], quota: null, warned: false, mgState: '' };
+    const state = { mode: o.mode || (o.modes && o.modes[0]?.id) || '', status: null, clients: [], chosen: new Set(), locales: [], chosenLoc: new Set(), runs: [], tab: 'run', timers: [], quota: null, warned: false, mgState: '' };
     // Режим «через вход в свой Mailgun»: его даёт расширение RetKit UCC Export (window.RetKitMailgun).
     const MG = () => root.RetKitMailgun || null;
-    const loginMode = () => !!MG() && !state.useKey && !account();
+    const loginMode = () => !!MG() && (o.loginOnly || (!state.useKey && !account()));
 
-    const wrap = h('div', 'position:fixed;inset:12px;z-index:2147483600;display:flex;flex-direction:column;background:#0b111b;color:#e8eef8;border:1px solid #263246;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.6);font:13px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;text-align:left');
+    const wrap = h('div', 'position:fixed;inset:12px;z-index:2147483640;display:flex;flex-direction:column;background:#0b111b;color:#e8eef8;border:1px solid #263246;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.6);font:13px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;text-align:left');
     wrap.id = ID;
     const head = h('div', 'display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #1f2a3b');
     const title = h('div', 'flex:1;min-width:0');
@@ -71,7 +75,7 @@
 
     function popup(titleText, msg, buttons) {
       return new Promise((resolve) => {
-        const m = h('div', 'position:fixed;inset:0;z-index:2147483602;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center');
+        const m = h('div', 'position:fixed;inset:0;z-index:2147483646;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center');
         const card = h('div', 'max-width:420px;background:#111a28;border:1px solid #3b4a63;border-radius:12px;padding:16px;color:#e8eef8;font:13px/1.5 system-ui,sans-serif');
         card.append(h('div', 'font-weight:700;font-size:15px;margin-bottom:6px', titleText), h('div', 'color:#cbd5e1;margin-bottom:12px', msg));
         const row = h('div', 'display:flex;gap:8px;justify-content:flex-end');
@@ -173,10 +177,10 @@
           const wait = h('div', 'color:#8b97ab'); wait.append(spinner(), 'Проверяю вход в Mailgun…'); side.append(wait);
         } else {
           if (state.extOld) { const u = btn(`⬆ Обновить расширение до ${state.extVersion}`, () => root.open(state.extUrl, '_blank'), true); u.style.width = '100%'; u.style.marginBottom = '8px'; side.append(u); }
-          row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load), btn('Через API-ключ', () => { state.useKey = true; state.clients = []; state.chosen = new Set(); load(); }));
+          row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load), ...(o.loginOnly ? [] : [btn('Через API-ключ', () => { state.useKey = true; state.clients = []; state.chosen = new Set(); load(); })]));
           side.append(row);
         }
-        if (!state.clients.length) { side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
+        if (!state.clients.length) { if (!o.loginOnly) side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
       } else if (st && (!st.configured || state.showConnect)) {
         if (state.showConnect && st.configured) side.append(btn('← Назад', () => { state.showConnect = false; paintSide(); }));
         if (!MG()) side.append(extensionBox());
@@ -184,6 +188,18 @@
         return;
       }
       if (st && !loginMode()) side.append(accountLine());
+      if (o.modes?.length) {
+        side.append(label('Плейсхолдеры'));
+        const seg = h('div', 'display:flex;padding:2px;border-radius:9px;border:1px solid #2a3647;background:#161e2c;gap:2px');
+        for (const m of o.modes) {
+          const on = state.mode === m.id;
+          const b = h('button', `flex:1;padding:6px 4px;border-radius:7px;border:0;cursor:pointer;font:600 11px system-ui,sans-serif;color:#e8eef8;background:${on ? '#1d4ed8' : 'transparent'}`, m.label);
+          b.type = 'button'; if (m.hint) b.title = m.hint;
+          b.onclick = async () => { if (on) return; state.mode = m.id; await loadLocales(); paintSide(); };
+          seg.append(b);
+        }
+        side.append(seg);
+      }
       side.append(label('Локали'));
       const lc = h('div', 'display:flex;flex-wrap:wrap;gap:5px');
       for (const l of state.locales) {
@@ -242,7 +258,7 @@
       const clients = state.clients.filter((c) => state.chosen.has(c.id)).map((c) => ({ id: c.mgId, name: c.name, os: c.os }));
       const win = null; // Mailgun работает в фоновой вкладке; окно — только по кнопке «Догрузить в окне»
       const items = state.locales.filter((x) => state.chosenLoc.has(x.code)).map((l) => {
-        const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l, clientNames: clients.map((c) => `${c.name}${/dark/i.test(c.os) ? ' · тёмная' : ''}`) };
+        const it = { mode: (o.modes || []).find((m) => m.id === state.mode)?.label || '', code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l, clientNames: clients.map((c) => `${c.name}${/dark/i.test(c.os) ? ' · тёмная' : ''}`) };
         state.runs.unshift(it); return it;
       });
       paintMain();
@@ -250,6 +266,11 @@
       const tick = setInterval(() => { if (!doc.getElementById(ID) || !state.runs.some((x) => x.id === 'mg' && !x.test && !x.error)) { clearInterval(tick); return; } if (state.tab === 'run') paintMain(); }, 1000);
       // По одной локали: одна вкладка Mailgun за раз.
       for (const it of items.reverse()) {
+        if (!String(it.l.html || '').trim() && typeof it.l.load === 'function') {
+          it.note = 'читаю локаль…'; paintMain();
+          try { const d = await it.l.load(); it.l = { ...it.l, html: d.html, subject: d.subject || it.l.subject }; } catch (error) { it.error = `не прочитал локаль: ${error.message}`; paintMain(); continue; }
+          if (!String(it.l.html || '').trim()) { it.error = 'локаль пустая'; paintMain(); continue; }
+        }
         it.note = 'отправляю в Mailgun (фоновая вкладка закроется сама)…'; paintMain();
         const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с', need_login: 'войдите в Mailgun во вкладке', need_focus: 'Mailgun не отдаёт скриншоты в фоне — нажмите «Догрузить в окне»' };
         try {
@@ -321,7 +342,7 @@
     }
     function full(shot, code) {
       doc.getElementById(`${ID}-full`)?.remove();
-      const m = h('div', 'position:fixed;inset:0;z-index:2147483601;background:rgba(0,0,0,.8);display:flex;flex-direction:column;align-items:center;padding:20px;overflow:auto');
+      const m = h('div', 'position:fixed;inset:0;z-index:2147483645;background:rgba(0,0,0,.8);display:flex;flex-direction:column;align-items:center;padding:20px;overflow:auto');
       m.id = `${ID}-full`;
       m.onclick = (e) => { if (e.target === m) m.remove(); };
       const bar = h('div', 'display:flex;gap:10px;align-items:center;color:#fff;margin-bottom:10px;font:600 14px system-ui,sans-serif');
@@ -333,7 +354,7 @@
       const box = h('div', 'margin-bottom:18px');
       const t = r.test;
       const head2 = h('div', 'display:flex;gap:10px;align-items:baseline;margin-bottom:8px');
-      head2.append(h('b', 'font-size:14px', r.code.toUpperCase()), h('span', 'color:#cbd5e1;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', r.subject || t?.subject || ''));
+      head2.append(h('b', 'font-size:14px', r.code.toUpperCase()), ...(r.mode ? [h('span', 'font-size:11px;color:#8b97ab;border:1px solid #2a3647;border-radius:6px;padding:1px 6px', r.mode)] : []), h('span', 'color:#cbd5e1;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', r.subject || t?.subject || ''));
       const pending = r.id === 'mg' && !t && !r.error;
       const statusEl = h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : pending ? `${r.note || ''} · ${Math.round((Date.now() - r.started) / 1000)} с` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…');
       if (pending) statusEl.prepend(spinner());
@@ -411,7 +432,7 @@
     async function loadLogin() {
       state.mgState = '';
       // На диске сборка новее установленной — предложим обновить одной кнопкой.
-      if (!state.extChecked) {
+      if (!state.extChecked && !o.loginOnly) {
         state.extChecked = true;
         try {
           const e = await req('/api/inbox/extension');
@@ -435,6 +456,7 @@
     }
     async function load() {
       if (loginMode()) return loadLogin();
+      if (o.loginOnly) { sub.textContent = 'Нужен RetKit UCC Export 0.27+ — обновите расширение в Tampermonkey'; paint(); return; }
       if (!MG() && !state.extChecked) {
         state.extChecked = true;
         try { const e = await req('/api/inbox/extension'); if (e.available) { state.extUrl = /^https?:/.test(e.url) ? e.url : `${base}${e.url}`; state.extVersion = e.version; } } catch {}
@@ -457,9 +479,13 @@
       } catch (error) { sub.textContent = `✕ ${error.message}`; }
       paint();
     }
+    async function loadLocales() {
+      try { state.locales = (await o.getLocales(state.mode)).filter((l) => String(l.html || '').trim() || typeof l.load === 'function'); } catch (error) { sub.textContent = `✕ письмо: ${error.message}`; }
+      state.chosenLoc = new Set([...state.chosenLoc].filter((c) => state.locales.some((l) => l.code === c)));
+    }
     (async () => {
       // Письмо читаем независимо от Mailgun: локали видны, даже если Mailgun не подключён.
-      try { state.locales = (await o.getLocales()).filter((l) => String(l.html || '').trim()); } catch (error) { sub.textContent = `✕ письмо: ${error.message}`; }
+      await loadLocales();
       const cur = String(o.current || '').toLowerCase();
       const first = state.locales.find((l) => l.code.toLowerCase() === cur) || state.locales.find((l) => /^en/i.test(l.code)) || state.locales[0];
       if (first) state.chosenLoc.add(first.code);
