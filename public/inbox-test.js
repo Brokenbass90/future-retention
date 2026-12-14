@@ -232,8 +232,7 @@
         if (!ok) return;
       }
       const clients = state.clients.filter((c) => state.chosen.has(c.id)).map((c) => ({ id: c.mgId, name: c.name, os: c.os }));
-      // Окно Mailgun поверх студии (видимое — иначе Mailgun не отдаёт скриншоты). Открываем сразу по клику.
-      const win = MG().openWindow?.() || null;
+      const win = null; // Mailgun работает в фоновой вкладке; окно — только по кнопке «Догрузить в окне»
       const items = state.locales.filter((x) => state.chosenLoc.has(x.code)).map((l) => {
         const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l };
         state.runs.unshift(it); return it;
@@ -241,12 +240,13 @@
       paintMain();
       // По одной локали: одна вкладка Mailgun за раз.
       for (const it of items.reverse()) {
-        it.note = 'открываю Mailgun в маленьком окне — оно закроется само через минуту, не закрывайте его…'; paintMain();
-        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с, окно закроется само', need_login: 'войдите в Mailgun во вкладке', need_focus: 'окно Mailgun свернуто или закрыто — разверните его, скриншоты грузятся только в видимом окне' };
+        it.note = 'отправляю в Mailgun (фоновая вкладка закроется сама)…'; paintMain();
+        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с', need_login: 'войдите в Mailgun во вкладке', need_focus: 'Mailgun не отдаёт скриншоты в фоне — нажмите «Догрузить в окне»' };
         try {
           const r = await MG().run({ name: `${o.title || 'RetKit'} ${it.code.toUpperCase()}`, subject: it.l.subject || o.title, html: it.l.html, clients, popup: win }, (u) => {
             it.note = labels[u.state] || u.state;
             if (u.state === 'need_login') { state.mgState = 'need_login'; paintSide(); }
+            if (u.state === 'need_focus') { it.focusUrl = u.testUrl; it.job = u.job; }
             if (u.quota) { state.quota = { ...state.quota, ...u.quota }; }
             paintMain();
           });
@@ -325,6 +325,7 @@
       const head2 = h('div', 'display:flex;gap:10px;align-items:baseline;margin-bottom:8px');
       head2.append(h('b', 'font-size:14px', r.code.toUpperCase()), h('span', 'color:#cbd5e1;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', r.subject || t?.subject || ''));
       head2.append(h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : r.id === 'mg' && !t ? `⏳ ${r.note || ''}` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…'));
+      if (r.focusUrl && !t) { const f = btn('Догрузить в окне', () => MG().showResults(r.focusUrl, r.job), true); f.style.marginLeft = '8px'; head2.append(f); }
       if (r.url) { const a = h('a', 'color:#93c5fd;font-size:12px', 'открыть в Mailgun ↗'); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; head2.append(a); }
       box.append(head2);
       const grid = h('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px');
