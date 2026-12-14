@@ -238,8 +238,8 @@
       paintMain();
       // По одной локали: одна вкладка Mailgun за раз.
       for (const it of items.reverse()) {
-        it.note = 'открываю Mailgun…'; paintMain();
-        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с', need_login: 'войдите в Mailgun во вкладке' };
+        it.note = 'открываю Mailgun — вкладка покажется примерно на минуту и закроется сама…'; paintMain();
+        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с, вкладка закроется сама', need_login: 'войдите в Mailgun во вкладке', need_focus: 'откройте вкладку Mailgun — скриншоты грузятся только в видимой вкладке' };
         try {
           const r = await MG().run({ name: `${o.title || 'RetKit'} ${it.code.toUpperCase()}`, subject: it.l.subject || o.title, html: it.l.html, clients }, (u) => {
             it.note = labels[u.state] || u.state;
@@ -372,8 +372,20 @@
       if (state.tab === 'history') paintHistory(); else paintMain();
     }
 
+    function applyCatalog(r) {
+      state.quota = r.quota || state.quota || null;
+      const keyOf = MG().clientKey;
+      const prev = state.chosen;
+      state.clients = (r.clients || []).map((c) => ({ id: keyOf(c), mgId: c.id, name: c.name, os: c.os, category: /dark mode/i.test(c.os) ? 'Тёмная тема' : 'Светлая тема' }))
+        .sort((a, b) => (a.category === b.category ? 0 : a.category === 'Светлая тема' ? -1 : 1));
+      const defs = new Set(MG().pickDefaults(r.clients || []));
+      for (const c of state.clients) c.isDefault = defs.has(c.id);
+      state.chosen = prev && prev.size ? new Set([...prev].filter((id) => state.clients.some((c) => c.id === id))) : new Set(state.clients.filter((c) => c.isDefault).map((c) => c.id));
+    }
     async function loadLogin() {
       state.mgState = '';
+      const cached = MG().cached?.();
+      if (cached?.clients?.length && !state.clients.length) { applyCatalog(cached); sub.textContent = 'Ваш Mailgun · вход через браузер · обновляю остаток превью…'; paint(); }
       sub.textContent = 'Ваш Mailgun · проверяю вход (фоновая вкладка)…';
       paint();
       try {
@@ -381,13 +393,7 @@
           if (u.state === 'need_login') { state.mgState = 'need_login'; sub.textContent = 'Войдите в Mailgun во вкладке, которая открылась'; paintSide(); }
         });
         state.mgState = '';
-        state.quota = r.quota || null;
-        const keyOf = MG().clientKey;
-        state.clients = (r.clients || []).map((c) => ({ id: keyOf(c), mgId: c.id, name: c.name, os: c.os, category: /dark mode/i.test(c.os) ? 'Тёмная тема' : 'Светлая тема' }))
-          .sort((a, b) => (a.category === b.category ? 0 : a.category === 'Светлая тема' ? -1 : 1));
-        const defs = new Set(MG().pickDefaults(r.clients || []));
-        for (const c of state.clients) c.isDefault = defs.has(c.id);
-        state.chosen = new Set(state.clients.filter((c) => c.isDefault).map((c) => c.id));
+        applyCatalog(r);
         sub.textContent = `Ваш Mailgun · вход через браузер${state.clients.length ? ` · клиентов: ${state.clients.length}` : ''}`;
       } catch (error) { state.mgState = 'error'; sub.textContent = `✕ Mailgun: ${error.message}`; }
       paint();
