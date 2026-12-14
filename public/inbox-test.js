@@ -216,12 +216,16 @@
     }
 
     (async () => {
+      // Письмо читаем независимо от Mailgun: локали видны, даже если сервер ещё не подключён.
+      try { state.locales = (await o.getLocales()).filter((l) => String(l.html || '').trim()); } catch (error) { sub.textContent = `✕ письмо: ${error.message}`; }
       try {
-        state.status = await req('/api/inbox/status');
+        try { state.status = await req('/api/inbox/status'); } catch (error) {
+          if (/404/.test(error.message)) throw new Error('сервер студии старый — перезапустите студию (npm start), инбокс-тесты появились в новой версии');
+          throw error;
+        }
         sub.textContent = state.status.configured
           ? `Mailgun Inspect${state.status.provider === 'mock' ? ' (подставные картинки — MOCK)' : ''} · превью сегодня: осталось ${state.status.spend.left} из ${state.status.spend.limit}`
           : 'Не подключено — нужен ключ Mailgun в настройках студии';
-        try { state.locales = (await o.getLocales()).filter((l) => String(l.html || '').trim()); } catch (error) { sub.textContent += ` · ✕ письмо: ${error.message}`; }
         const cur = String(o.current || '').toLowerCase();
         const first = state.locales.find((l) => l.code.toLowerCase() === cur) || state.locales.find((l) => /^en/i.test(l.code)) || state.locales[0];
         if (first) state.chosenLoc.add(first.code);
