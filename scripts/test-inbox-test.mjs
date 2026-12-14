@@ -90,13 +90,41 @@ assert.equal(inboxConfig({ MAILGUN_API_KEY: "k", MAILGUN_REGION: "EU" }).region,
   assert.equal(ro.status, 403);
 }
 
+// 5б. У каждого свой Mailgun: ключ из заголовка (браузер человека) — свой клиент, свой лимит; без ключа — «подключите».
+{
+  const router = createRouter({ name: "own" });
+  const seen = [];
+  const fetchImpl = async (url, opts) => { seen.push({ url, auth: opts.headers.Authorization }); return { status: 200, text: async () => JSON.stringify(url.endsWith("/clients") ? { clients: { a: { id: "a", client: "A", default: true } } } : { id: "T9" }) }; };
+  const sendJson = (res, status, data) => { res.status = status; res.data = data; };
+  let body = null;
+  registerInboxRoutes(router, { sendJson, readRequestBody: async () => body, env: { INBOX_TEST_DAILY_LIMIT: "3" }, fetchImpl });
+  const call = async (method, url, headers = {}, b) => { body = b; const res = {}; await router.dispatch({ method, url, headers }, res); return res; };
+  let res = await call("GET", "/api/inbox/status");
+  assert.equal(res.data.configured, false); assert.equal(res.data.account, "none");
+  const alice = { "x-mailgun-key": "alice-key", "x-mailgun-region": "eu" };
+  const bob = { "x-mailgun-key": "bob-key" };
+  res = await call("GET", "/api/inbox/status", alice);
+  assert.equal(res.data.account, "own"); assert.equal(res.data.region, "eu");
+  res = await call("GET", "/api/inbox/clients", alice);
+  assert.equal(seen[0].url, "https://api.eu.mailgun.net/v1/preview/tests/clients");
+  assert.equal(seen[0].auth, `Basic ${Buffer.from("api:alice-key").toString("base64")}`);
+  res = await call("POST", "/api/inbox/tests", alice, { subject: "S", html: "<p>x</p>", clients: ["a", "b", "c"] });
+  assert.equal(res.data.spend.left, 0, "лимит Алисы исчерпан");
+  res = await call("POST", "/api/inbox/tests", bob, { subject: "S", html: "<p>x</p>", clients: ["a"] });
+  assert.equal(res.status, 200, "у Боба свой лимит");
+  assert.equal(seen.at(-1).auth, `Basic ${Buffer.from("api:bob-key").toString("base64")}`);
+  assert.equal(seen.at(-1).url, "https://api.mailgun.net/v2/preview/tests");
+}
+
 // 6. Студия: пункт меню, модуль подключён до workbench.js, ключ не уходит в браузер.
 {
   const html = fs.readFileSync(new URL("../public/workbench.html", import.meta.url), "utf8");
   assert.match(html, /id="inboxTestBtn"/);
   assert.ok(html.indexOf('/inbox-test.js') < html.indexOf('/workbench.js'));
   const ui = fs.readFileSync(new URL("../public/inbox-test.js", import.meta.url), "utf8");
-  assert.doesNotMatch(ui, /MAILGUN_API_KEY|api\.mailgun\.net/, "в браузере нет ключа и прямых вызовов Mailgun");
+  assert.doesNotMatch(ui, /MAILGUN_API_KEY|fetch\([^)]*api\.mailgun\.net/, "в браузере нет общего ключа и прямых вызовов Mailgun");
+  assert.match(ui, /'X-Mailgun-Key': a\.key/, "свой ключ — заголовком");
+  assert.doesNotMatch(ui, /shot\?u=[^`]*key/i, "ключ не попадает в адрес");
   assert.match(ui, /root\.RetKitInboxTest = \{ open \}/);
   const server = fs.readFileSync(new URL("../server.js", import.meta.url), "utf8");
   assert.match(server, /registerInboxRoutes\(studioRouter/);

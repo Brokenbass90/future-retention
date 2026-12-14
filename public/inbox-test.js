@@ -9,7 +9,11 @@
  *     getLocales: async () => [{ code: 'EN', subject: '…', html: '…' }],
  *     current: 'EN',               // какая локаль выбрана по умолчанию
  *     api: '',                     // адрес студии ('' — эта же страница)
+ *     storage: { get(k), set(k, v) }, // где хранить ключ человека (по умолчанию localStorage этого сайта)
  *   })
+ *
+ * У каждого свой Mailgun: ключ и регион человек подключает в окне. Они хранятся только
+ * в его браузере и уходят в студию заголовками с каждым запросом; студия их не сохраняет.
  */
 (function (root) {
   'use strict';
@@ -21,8 +25,15 @@
     const doc = root.document;
     doc.getElementById(ID)?.remove();
     const base = String(o.api || '').replace(/\/+$/, '');
+    const KEY = 'retkit.mailgun';
+    const store = o.storage || {
+      get: (k) => { try { return JSON.parse(root.localStorage.getItem(k) || 'null'); } catch { return null; } },
+      set: (k, v) => { try { if (v == null) root.localStorage.removeItem(k); else root.localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+    };
+    const account = () => { const a = store.get(KEY); return a && a.key ? a : null; };
+    const authHeaders = () => { const a = account(); return a ? { 'X-Mailgun-Key': a.key, 'X-Mailgun-Region': a.region || 'us' } : {}; };
     const req = async (path, opts = {}) => {
-      const res = await fetch(`${base}${path}`, { credentials: 'include', headers: { 'Content-Type': 'application/json' }, ...opts });
+      const res = await fetch(`${base}${path}`, { credentials: 'include', ...opts, headers: { 'Content-Type': 'application/json', ...authHeaders() } });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || data.ok === false) { const e = new Error(data.error || `HTTP ${res.status}`); e.code = data.code; throw e; }
       return data;
@@ -63,14 +74,49 @@
       }
     }
     const cost = () => state.chosen.size * state.chosenLoc.size;
+    function connectForm(note) {
+      const box = h('div', 'padding:10px;border-radius:10px;background:#111a28;border:1px solid #263246');
+      box.append(h('div', 'font-weight:700;margin-bottom:4px', 'Подключить свой Mailgun'));
+      box.append(h('div', 'color:#8b97ab;font-size:12px;margin-bottom:8px', note || 'Приватный API-ключ вашего аккаунта Mailgun (с доступом к Inspect). Превью тратятся с вашего тарифа. Ключ хранится только в этом браузере.'));
+      const key = h('input', 'width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid #2a3647;background:#0a0f18;color:#e8eef8;font:12px ui-monospace,Menlo,monospace');
+      key.type = 'password'; key.placeholder = 'API-ключ Mailgun'; key.autocomplete = 'off';
+      const region = h('select', 'width:100%;box-sizing:border-box;margin-top:6px;padding:7px 9px;border-radius:8px;border:1px solid #2a3647;background:#0a0f18;color:#e8eef8;font:12px system-ui,sans-serif');
+      for (const [v, t] of [['us', 'Регион: US (api.mailgun.net)'], ['eu', 'Регион: EU (api.eu.mailgun.net)']]) { const op = h('option', '', t); op.value = v; region.append(op); }
+      const msg = h('div', 'margin-top:6px;font-size:12px');
+      const go = btn('Подключить', async () => {
+        const k = key.value.trim();
+        if (!k) { msg.style.color = '#fca5a5'; msg.textContent = 'Вставьте ключ'; return; }
+        store.set(KEY, { key: k, region: region.value });
+        msg.style.color = '#8b97ab'; msg.textContent = 'Проверяю ключ…';
+        try { await load(); } catch {}
+        if (!state.clients.length) { store.set(KEY, null); msg.style.color = '#fca5a5'; msg.textContent = `✕ ${sub.textContent.replace(/^✕\s*/, '') || 'Mailgun не принял ключ'}`; }
+      }, true);
+      go.style.marginTop = '8px'; go.style.width = '100%';
+      box.append(key, region, go, msg);
+      return box;
+    }
+    function accountLine() {
+      const st = state.status;
+      const a = account();
+      const row = h('div', 'display:flex;gap:8px;align-items:center;font-size:12px;color:#8b97ab;margin-bottom:4px');
+      if (a) {
+        row.append(h('span', 'flex:1', `Ваш Mailgun · …${a.key.slice(-4)} · ${String(a.region || 'us').toUpperCase()}`));
+        row.append(btn('Отключить', () => { store.set(KEY, null); load(); }));
+      } else if (st?.account === 'shared') {
+        row.append(h('span', 'flex:1', 'Общий ключ студии'));
+        row.append(btn('Подключить свой', () => { state.showConnect = true; paintSide(); }));
+      } else if (st?.account === 'mock') row.append(h('span', 'flex:1', 'Подставной режим (MOCK)'));
+      return row;
+    }
     function paintSide() {
       side.textContent = '';
       const st = state.status;
-      if (st && !st.configured) {
-        side.append(h('div', 'padding:10px;border-radius:10px;background:#2a2010;border:1px solid #78350f;color:#fcd34d', 'Инбокс-тесты ещё не подключены.'));
-        side.append(h('div', 'margin-top:8px;color:#cbd5e1;font-size:12px;white-space:pre-line', st.hint || ''));
+      if (st && (!st.configured || state.showConnect)) {
+        if (state.showConnect && st.configured) side.append(btn('← Назад', () => { state.showConnect = false; paintSide(); }));
+        side.append(connectForm());
         return;
       }
+      if (st) side.append(accountLine());
       side.append(label('Локали'));
       const lc = h('div', 'display:flex;flex-wrap:wrap;gap:5px');
       for (const l of state.locales) {
@@ -152,7 +198,15 @@
       i.loading = 'lazy';
       i.referrerPolicy = 'no-referrer';
       i.src = shotUrl(src);
-      i.onerror = () => { if (!i.dataset.proxied && /^https:/i.test(src)) { i.dataset.proxied = '1'; i.src = `${base}/api/inbox/shot?u=${encodeURIComponent(src)}`; } };
+      // Прямую ссылку браузер не открыл — берём картинку через студию (с ключом человека в заголовке).
+      i.onerror = async () => {
+        if (i.dataset.proxied || !/^https:/i.test(src)) return;
+        i.dataset.proxied = '1';
+        try {
+          const res = await fetch(`${base}/api/inbox/shot?u=${encodeURIComponent(src)}`, { credentials: 'include', headers: authHeaders() });
+          if (res.ok) i.src = URL.createObjectURL(await res.blob());
+        } catch {}
+      };
       return i;
     }
     function full(shot, code) {
@@ -215,21 +269,17 @@
       if (state.tab === 'history') paintHistory(); else paintMain();
     }
 
-    (async () => {
-      // Письмо читаем независимо от Mailgun: локали видны, даже если сервер ещё не подключён.
-      try { state.locales = (await o.getLocales()).filter((l) => String(l.html || '').trim()); } catch (error) { sub.textContent = `✕ письмо: ${error.message}`; }
+    async function load() {
+      state.clients = []; state.chosen = new Set(); state.showConnect = false;
       try {
         try { state.status = await req('/api/inbox/status'); } catch (error) {
           if (/404/.test(error.message)) throw new Error('сервер студии старый — перезапустите студию (npm start), инбокс-тесты появились в новой версии');
           throw error;
         }
-        sub.textContent = state.status.configured
-          ? `Mailgun Inspect${state.status.provider === 'mock' ? ' (подставные картинки — MOCK)' : ''} · превью сегодня: осталось ${state.status.spend.left} из ${state.status.spend.limit}`
-          : 'Не подключено — нужен ключ Mailgun в настройках студии';
-        const cur = String(o.current || '').toLowerCase();
-        const first = state.locales.find((l) => l.code.toLowerCase() === cur) || state.locales.find((l) => /^en/i.test(l.code)) || state.locales[0];
-        if (first) state.chosenLoc.add(first.code);
-        if (state.status.configured) {
+        const st = state.status;
+        sub.textContent = !st.configured ? 'Не подключено — подключите свой Mailgun'
+          : `${st.account === 'mock' ? 'Подставной режим (MOCK)' : st.account === 'own' ? 'Ваш Mailgun Inspect' : 'Mailgun Inspect (общий ключ)'}${st.spend ? ` · превью сегодня: осталось ${st.spend.left} из ${st.spend.limit}` : ''}`;
+        if (st.configured) {
           try {
             state.clients = (await req('/api/inbox/clients')).clients;
             state.chosen = new Set(state.clients.filter((c) => c.isDefault).map((c) => c.id));
@@ -237,6 +287,14 @@
         }
       } catch (error) { sub.textContent = `✕ ${error.message}`; }
       paint();
+    }
+    (async () => {
+      // Письмо читаем независимо от Mailgun: локали видны, даже если Mailgun не подключён.
+      try { state.locales = (await o.getLocales()).filter((l) => String(l.html || '').trim()); } catch (error) { sub.textContent = `✕ письмо: ${error.message}`; }
+      const cur = String(o.current || '').toLowerCase();
+      const first = state.locales.find((l) => l.code.toLowerCase() === cur) || state.locales.find((l) => /^en/i.test(l.code)) || state.locales[0];
+      if (first) state.chosenLoc.add(first.code);
+      await load();
     })();
     return { close };
   }
