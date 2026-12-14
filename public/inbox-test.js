@@ -231,6 +231,8 @@
         if (!ok) return;
       }
       const clients = state.clients.filter((c) => state.chosen.has(c.id)).map((c) => ({ id: c.mgId, name: c.name, os: c.os }));
+      // Окно Mailgun поверх студии (видимое — иначе Mailgun не отдаёт скриншоты). Открываем сразу по клику.
+      const win = MG().openWindow?.() || null;
       const items = state.locales.filter((x) => state.chosenLoc.has(x.code)).map((l) => {
         const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l };
         state.runs.unshift(it); return it;
@@ -238,10 +240,10 @@
       paintMain();
       // По одной локали: одна вкладка Mailgun за раз.
       for (const it of items.reverse()) {
-        it.note = 'открываю Mailgun — вкладка покажется примерно на минуту и закроется сама…'; paintMain();
-        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с, вкладка закроется сама', need_login: 'войдите в Mailgun во вкладке', need_focus: 'откройте вкладку Mailgun — скриншоты грузятся только в видимой вкладке' };
+        it.note = 'открываю Mailgun в маленьком окне — оно закроется само через минуту, не закрывайте его…'; paintMain();
+        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с, окно закроется само', need_login: 'войдите в Mailgun во вкладке', need_focus: 'окно Mailgun свернуто или закрыто — разверните его, скриншоты грузятся только в видимом окне' };
         try {
-          const r = await MG().run({ name: `${o.title || 'RetKit'} ${it.code.toUpperCase()}`, subject: it.l.subject || o.title, html: it.l.html, clients }, (u) => {
+          const r = await MG().run({ name: `${o.title || 'RetKit'} ${it.code.toUpperCase()}`, subject: it.l.subject || o.title, html: it.l.html, clients, popup: win }, (u) => {
             it.note = labels[u.state] || u.state;
             if (u.state === 'need_login') { state.mgState = 'need_login'; paintSide(); }
             if (u.quota) { state.quota = { ...state.quota, ...u.quota }; }
@@ -255,6 +257,7 @@
         state.mgState = '';
         paintQuota(); paintMain(); paintCost();
       }
+      try { win?.close(); } catch {}
     }
     async function run() {
       const n = cost();
