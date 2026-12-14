@@ -94,6 +94,14 @@
           : `Осталось ${left} превью в этом периоде. Дальше Mailgun берёт $${q.overage || 0.15} за каждое.`, [['Понятно', true, true]]);
       }
     }
+    if (!doc.getElementById(`${ID}-css`)) {
+      const st = doc.createElement('style'); st.id = `${ID}-css`;
+      st.textContent = `@keyframes rkSpin{to{transform:rotate(360deg)}}@keyframes rkShine{0%{background-position:-200px 0}100%{background-position:200px 0}}
+        .rk-spin{display:inline-block;width:14px;height:14px;border:2px solid #334155;border-top-color:#60a5fa;border-radius:50%;animation:rkSpin .8s linear infinite;vertical-align:-2px;margin-right:6px}
+        .rk-skel{background:linear-gradient(90deg,#1e293b 0,#334155 50%,#1e293b 100%);background-size:400px 100%;animation:rkShine 1.4s ease-in-out infinite}`;
+      doc.head.appendChild(st);
+    }
+    const spinner = () => { const sp = h('span', ''); sp.className = 'rk-spin'; return sp; };
     const label = (t) => h('div', 'color:#8b97ab;font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px', t);
     function paintTabs() {
       tabs.textContent = '';
@@ -162,7 +170,7 @@
           row.append(h('span', 'flex:1;color:#fca5a5', 'Mailgun не ответил'), btn('Повторить', load));
           side.append(row);
         } else if (!state.clients.length) {
-          side.append(h('div', 'color:#8b97ab', 'Проверяю вход в Mailgun…'));
+          const wait = h('div', 'color:#8b97ab'); wait.append(spinner(), 'Проверяю вход в Mailgun…'); side.append(wait);
         } else {
           if (state.extOld) { const u = btn(`⬆ Обновить расширение до ${state.extVersion}`, () => root.open(state.extUrl, '_blank'), true); u.style.width = '100%'; u.style.marginBottom = '8px'; side.append(u); }
           row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load), btn('Через API-ключ', () => { state.useKey = true; state.clients = []; state.chosen = new Set(); load(); }));
@@ -234,10 +242,12 @@
       const clients = state.clients.filter((c) => state.chosen.has(c.id)).map((c) => ({ id: c.mgId, name: c.name, os: c.os }));
       const win = null; // Mailgun работает в фоновой вкладке; окно — только по кнопке «Догрузить в окне»
       const items = state.locales.filter((x) => state.chosenLoc.has(x.code)).map((l) => {
-        const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l };
+        const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l, clientNames: clients.map((c) => `${c.name}${/dark/i.test(c.os) ? ' · тёмная' : ''}`) };
         state.runs.unshift(it); return it;
       });
       paintMain();
+      // Прелоадер: секунды тикают, пока идёт хоть один тест.
+      const tick = setInterval(() => { if (!doc.getElementById(ID) || !state.runs.some((x) => x.id === 'mg' && !x.test && !x.error)) { clearInterval(tick); return; } if (state.tab === 'run') paintMain(); }, 1000);
       // По одной локали: одна вкладка Mailgun за раз.
       for (const it of items.reverse()) {
         it.note = 'отправляю в Mailgun (фоновая вкладка закроется сама)…'; paintMain();
@@ -324,11 +334,22 @@
       const t = r.test;
       const head2 = h('div', 'display:flex;gap:10px;align-items:baseline;margin-bottom:8px');
       head2.append(h('b', 'font-size:14px', r.code.toUpperCase()), h('span', 'color:#cbd5e1;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', r.subject || t?.subject || ''));
-      head2.append(h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : r.id === 'mg' && !t ? `⏳ ${r.note || ''}` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…'));
+      const pending = r.id === 'mg' && !t && !r.error;
+      const statusEl = h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : pending ? `${r.note || ''} · ${Math.round((Date.now() - r.started) / 1000)} с` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…');
+      if (pending) statusEl.prepend(spinner());
+      head2.append(statusEl);
       if (r.focusUrl && !t) { const f = btn('Догрузить в окне', () => MG().showResults(r.focusUrl, r.job), true); f.style.marginLeft = '8px'; head2.append(f); }
       if (r.url) { const a = h('a', 'color:#93c5fd;font-size:12px', 'открыть в Mailgun ↗'); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; head2.append(a); }
       box.append(head2);
       const grid = h('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px');
+      if (pending) {
+        for (const name of r.clientNames || []) {
+          const card = h('div', 'border:1px solid #263246;border-radius:10px;overflow:hidden;background:#111a28');
+          const sk = h('div', 'height:220px'); sk.className = 'rk-skel';
+          card.append(sk, h('div', 'padding:6px 8px;font-size:12px;color:#8b97ab', name));
+          grid.append(card);
+        }
+      }
       for (const s of t?.shots || []) {
         const card = h('div', `border:1px solid ${s.status === 'bounced' ? '#7f1d1d' : '#263246'};border-radius:10px;overflow:hidden;background:#111a28;cursor:${s.status === 'complete' ? 'zoom-in' : 'default'}`);
         const pic = h('div', 'height:220px;background:#e5e7eb;display:flex;align-items:flex-start;justify-content:center;overflow:hidden');
@@ -395,7 +416,7 @@
         try {
           const e = await req('/api/inbox/extension');
           const cmp = (x, y) => { const a = String(x).split('.').map(Number), b = String(y).split('.').map(Number); for (let i = 0; i < 3; i += 1) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) - (b[i] || 0); } return 0; };
-          if (e.available) { state.extUrl = `${base}${e.url}`; state.extVersion = e.version; state.extOld = cmp(e.version, MG().extVersion || '0') > 0; }
+          if (e.available) { state.extUrl = /^https?:/.test(e.url) ? e.url : `${base}${e.url}`; state.extVersion = e.version; state.extOld = cmp(e.version, MG().extVersion || '0') > 0; }
         } catch {}
       }
       const cached = MG().cached?.();
@@ -416,7 +437,7 @@
       if (loginMode()) return loadLogin();
       if (!MG() && !state.extChecked) {
         state.extChecked = true;
-        try { const e = await req('/api/inbox/extension'); if (e.available) { state.extUrl = `${base}${e.url}`; state.extVersion = e.version; } } catch {}
+        try { const e = await req('/api/inbox/extension'); if (e.available) { state.extUrl = /^https?:/.test(e.url) ? e.url : `${base}${e.url}`; state.extVersion = e.version; } } catch {}
       }
       state.clients = []; state.chosen = new Set(); state.showConnect = false;
       try {

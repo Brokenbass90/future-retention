@@ -7,7 +7,7 @@
  *   GET  /api/inbox/tests               → история тестов аккаунта
  *   GET  /api/inbox/tests/<id>          → статус и скриншоты по клиентам
  *   GET  /api/inbox/shot?u=<url>        → скриншот через студию, если прямую ссылку браузер не открывает
- *   GET  /api/inbox/extension           → есть ли на диске свежая сборка расширения RetKit UCC Export
+ *   GET  /api/inbox/extension           → последняя версия расширения RetKit UCC Export: сборка на диске, иначе GitHub (main)
  *   GET  /api/inbox/extension/retkit-ucc-export.user.js → её установка в Tampermonkey одним кликом (до пуша)
  *
  * Чей Mailgun: у каждого свой аккаунт и лимит превью. Ключ человек подключает в окне —
@@ -33,7 +33,24 @@ export function registerInboxRoutes(router, { sendJson, readRequestBody, env = p
       return { available: true, version: (head.match(/@version\s+([\d.]+)/) || [])[1] || '' };
     } catch { return { available: false, version: '' }; }
   };
-  router.get('/api/inbox/extension', (request, response) => sendJson(response, 200, { ok: true, ...extInfo(), url: '/api/inbox/extension/retkit-ucc-export.user.js' }));
+  // Сборки на диске нет (студия на Heroku) — сравниваем с последней версией на GitHub: её ставят коллеги.
+  const RAW = 'https://raw.githubusercontent.com/Brokenbass90/retkit-moeng/main/dist/retkit-ucc-export.user.js';
+  let remote = { at: 0, version: '' };
+  const remoteVersion = async () => {
+    if (Date.now() - remote.at < 10 * 60 * 1000) return remote.version;
+    try {
+      const res = await fetchImpl(RAW, { headers: { Range: 'bytes=0-2000' } });
+      const head = (await res.text()).slice(0, 2000);
+      remote = { at: Date.now(), version: (head.match(/@version\s+([\d.]+)/) || [])[1] || '' };
+    } catch { remote = { at: Date.now(), version: '' }; }
+    return remote.version;
+  };
+  router.get('/api/inbox/extension', async (request, response) => {
+    const local = extInfo();
+    if (local.available) return sendJson(response, 200, { ok: true, ...local, source: 'disk', url: '/api/inbox/extension/retkit-ucc-export.user.js' });
+    const version = await remoteVersion();
+    sendJson(response, 200, { ok: true, available: Boolean(version), version, source: 'github', url: RAW });
+  });
   router.get('/api/inbox/extension/retkit-ucc-export.user.js', (request, response) => {
     if (!extInfo().available) return sendJson(response, 404, { ok: false, error: 'сборки расширения на этом компьютере нет' });
     response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-store' });
