@@ -1,7 +1,8 @@
 /**
  * public/inbox-test.js — окно «Инбокс-тесты»: как письмо выглядит в почтовых клиентах
  * (Gmail, Outlook, Apple Mail…). Как в Litmus: выбрал локали и клиенты → «Запустить» →
- * через минуту-две сетка скриншотов. Провайдер — Mailgun Inspect, ключ на сервере студии.
+ * через минуту-две сетка скриншотов. Провайдер — Mailgun Inspect: через вход человека в его
+ * Mailgun (расширение RetKit UCC Export, window.RetKitMailgun) или, запасной путь, через его API-ключ.
  *
  * Самостоятельный модуль («коробка»): студия, а потом UCC и MoEngage открывают одно и то же окно:
  *   RetKitInboxTest.open({
@@ -43,7 +44,10 @@
       const b = h('button', `padding:7px 12px;border-radius:9px;border:1px solid ${primary ? '#16a34a' : '#2a3647'};background:${primary ? '#16a34a' : '#161e2c'};color:#e8eef8;font:600 12px system-ui,sans-serif;cursor:pointer`, label);
       b.type = 'button'; b.onclick = on; return b;
     };
-    const state = { status: null, clients: [], chosen: new Set(), locales: [], chosenLoc: new Set(), runs: [], tab: 'run', timers: [] };
+    const state = { status: null, clients: [], chosen: new Set(), locales: [], chosenLoc: new Set(), runs: [], tab: 'run', timers: [], quota: null, warned: false, mgState: '' };
+    // Режим «через вход в свой Mailgun»: его даёт расширение RetKit UCC Export (window.RetKitMailgun).
+    const MG = () => root.RetKitMailgun || null;
+    const loginMode = () => !!MG() && !state.useKey;
 
     const wrap = h('div', 'position:fixed;inset:12px;z-index:2147483600;display:flex;flex-direction:column;background:#0b111b;color:#e8eef8;border:1px solid #263246;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.6);font:13px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;text-align:left');
     wrap.id = ID;
@@ -55,7 +59,8 @@
     const tabs = h('div', 'display:flex;gap:6px');
     const close = () => { for (const t of state.timers) clearTimeout(t); wrap.remove(); doc.removeEventListener('keydown', onKey, true); };
     const onKey = (e) => { if (e.key === 'Escape') { if (doc.getElementById(`${ID}-full`)) doc.getElementById(`${ID}-full`).remove(); else close(); } };
-    head.append(title, tabs, btn('✕', close));
+    const quotaBox = h('div', 'font:600 12px system-ui,sans-serif;padding:6px 10px;border-radius:9px;display:none');
+    head.append(title, quotaBox, tabs, btn('✕', close));
     const body = h('div', 'flex:1;display:flex;min-height:0');
     const side = h('div', 'width:300px;flex:0 0 300px;border-right:1px solid #1f2a3b;overflow:auto;padding:12px');
     const main = h('div', 'flex:1;overflow:auto;padding:14px;min-width:0');
@@ -64,6 +69,31 @@
     doc.body.appendChild(wrap);
     doc.addEventListener('keydown', onKey, true);
 
+    function popup(titleText, msg, buttons) {
+      return new Promise((resolve) => {
+        const m = h('div', 'position:fixed;inset:0;z-index:2147483602;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center');
+        const card = h('div', 'max-width:420px;background:#111a28;border:1px solid #3b4a63;border-radius:12px;padding:16px;color:#e8eef8;font:13px/1.5 system-ui,sans-serif');
+        card.append(h('div', 'font-weight:700;font-size:15px;margin-bottom:6px', titleText), h('div', 'color:#cbd5e1;margin-bottom:12px', msg));
+        const row = h('div', 'display:flex;gap:8px;justify-content:flex-end');
+        for (const [t, v, primary] of buttons) row.append(btn(t, () => { m.remove(); resolve(v); }, primary));
+        card.append(row); m.append(card); doc.body.appendChild(m);
+      });
+    }
+    function paintQuota() {
+      const q = state.quota;
+      if (!loginMode() || !q || q.left == null) { quotaBox.style.display = 'none'; return; }
+      const left = q.left;
+      const color = left <= 0 ? ['#450a0a', '#fca5a5'] : left < 100 ? ['#422006', '#fcd34d'] : ['#052e16', '#86efac'];
+      quotaBox.style.display = '';
+      quotaBox.style.background = color[0]; quotaBox.style.color = color[1];
+      quotaBox.textContent = `Превью: осталось ${left}${q.total ? ` из ${q.total}` : ''}`;
+      if (left < 100 && !state.warned) {
+        state.warned = true;
+        popup('Превью заканчиваются', left <= 0
+          ? `Бесплатные превью закончились. Каждое следующее Mailgun спишет по $${q.overage || 0.15}.`
+          : `Осталось ${left} превью в этом периоде. Дальше Mailgun берёт $${q.overage || 0.15} за каждое.`, [['Понятно', true, true]]);
+      }
+    }
     const label = (t) => h('div', 'color:#8b97ab;font-size:11px;text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px', t);
     function paintTabs() {
       tabs.textContent = '';
@@ -111,12 +141,29 @@
     function paintSide() {
       side.textContent = '';
       const st = state.status;
-      if (st && (!st.configured || state.showConnect)) {
+      if (loginMode()) {
+        const row = h('div', 'display:flex;gap:8px;align-items:center;font-size:12px;color:#8b97ab;margin-bottom:4px;flex-wrap:wrap');
+        if (state.mgState === 'need_login') {
+          const box = h('div', 'padding:10px;border-radius:10px;background:#111a28;border:1px solid #263246;width:100%');
+          box.append(h('div', 'font-weight:700;margin-bottom:4px', 'Войдите в свой Mailgun'), h('div', 'color:#8b97ab;font-size:12px;margin-bottom:8px', 'Открылась вкладка Mailgun — войдите своим логином и паролем. Окно подхватит вход само. Пароль видит только Mailgun.'));
+          const b = btn('Открыть Mailgun', () => MG().login(), true); b.style.width = '100%';
+          box.append(b); side.append(box);
+        } else if (state.mgState === 'error') {
+          row.append(h('span', 'flex:1;color:#fca5a5', 'Mailgun не ответил'), btn('Повторить', load));
+          side.append(row);
+        } else if (!state.clients.length) {
+          side.append(h('div', 'color:#8b97ab', 'Проверяю вход в Mailgun…'));
+        } else {
+          row.append(h('span', 'flex:1', '✓ Ваш Mailgun'), btn('↻', load));
+          side.append(row);
+        }
+        if (!state.clients.length) { side.append(h('div', 'margin-top:14px'), btn('Подключить через API-ключ', () => { state.useKey = true; load(); })); return; }
+      } else if (st && (!st.configured || state.showConnect)) {
         if (state.showConnect && st.configured) side.append(btn('← Назад', () => { state.showConnect = false; paintSide(); }));
         side.append(connectForm());
         return;
       }
-      if (st) side.append(accountLine());
+      if (st && !loginMode()) side.append(accountLine());
       side.append(label('Локали'));
       const lc = h('div', 'display:flex;flex-wrap:wrap;gap:5px');
       for (const l of state.locales) {
@@ -136,7 +183,7 @@
       side.append(quick);
       let cat = null;
       for (const c of state.clients) {
-        if (c.category !== cat) { cat = c.category; side.append(h('div', 'color:#64748b;font-size:11px;margin:8px 0 3px', cat || 'Другие')); }
+        if (c.category !== cat) { cat = c.category; side.append(h('div', 'color:#64748b;font-size:11px;margin:8px 0 3px', cat || (loginMode() ? 'Клиенты' : 'Другие'))); }
         const row = h('label', 'display:flex;gap:7px;align-items:center;padding:3px 0;cursor:pointer;font-size:12px');
         const cb = h('input', '');
         cb.type = 'checkbox'; cb.checked = state.chosen.has(c.id);
@@ -153,17 +200,55 @@
       if (!costBox) return;
       costBox.textContent = '';
       const n = cost();
-      const left = state.status?.spend?.left;
-      costBox.append(h('div', `font-size:12px;color:${left != null && n > left ? '#fca5a5' : '#cbd5e1'}`, `Будет потрачено превью: ${n} (${state.chosenLoc.size} лок. × ${state.chosen.size} клиент.)${left != null ? ` · осталось сегодня ${left}` : ''}`));
+      const left = loginMode() ? state.quota?.left : state.status?.spend?.left;
+      costBox.append(h('div', `font-size:12px;color:${left != null && n > left ? '#fca5a5' : '#cbd5e1'}`, `Будет потрачено превью: ${n} (${state.chosenLoc.size} лок. × ${state.chosen.size} клиент.)${left != null ? ` · осталось ${left}` : ''}`));
       const go = btn(`▶ Запустить тест${n ? ` · ${n}` : ''}`, run, true);
       go.style.cssText += ';width:100%;margin-top:8px;padding:10px;font-size:14px';
-      if (!n || (left != null && n > left)) { go.disabled = true; go.style.opacity = '.5'; go.style.cursor = 'not-allowed'; }
+      if (!n || (!loginMode() && left != null && n > left)) { go.disabled = true; go.style.opacity = '.5'; go.style.cursor = 'not-allowed'; }
       costBox.append(go);
     }
 
+    async function runLogin() {
+      const n = cost();
+      const q = state.quota || {};
+      if (q.left != null && n > q.left) {
+        const over = n - Math.max(0, q.left);
+        const ok = await popup('Тест выйдет за лимит', `Нужно ${n} превью, осталось ${Math.max(0, q.left)}. Mailgun спишет ${over} × $${q.overage || 0.15} = $${(over * (q.overage || 0.15)).toFixed(2)}.`, [['Отмена', false], ['Запустить всё равно', true, true]]);
+        if (!ok) return;
+      } else if (n > 20) {
+        const ok = await popup('Запустить тест?', `${n} превью (${state.chosenLoc.size} лок. × ${state.chosen.size} клиент.)`, [['Отмена', false], ['Запустить', true, true]]);
+        if (!ok) return;
+      }
+      const clients = state.clients.filter((c) => state.chosen.has(c.id)).map((c) => ({ id: c.mgId, name: c.name, os: c.os }));
+      const items = state.locales.filter((x) => state.chosenLoc.has(x.code)).map((l) => {
+        const it = { code: l.code, subject: l.subject, id: 'mg', test: null, error: '', note: 'в очереди', started: Date.now(), l };
+        state.runs.unshift(it); return it;
+      });
+      paintMain();
+      // По одной локали: одна вкладка Mailgun за раз.
+      for (const it of items.reverse()) {
+        it.note = 'открываю Mailgun…'; paintMain();
+        const labels = { opening: 'заполняю форму Mailgun…', running: 'отправляю в Mailgun…', rendering: 'Mailgun рендерит — обычно 30–90 с', need_login: 'войдите в Mailgun во вкладке' };
+        try {
+          const r = await MG().run({ name: `${o.title || 'RetKit'} ${it.code.toUpperCase()}`, subject: it.l.subject || o.title, html: it.l.html, clients }, (u) => {
+            it.note = labels[u.state] || u.state;
+            if (u.state === 'need_login') { state.mgState = 'need_login'; paintSide(); }
+            if (u.quota) { state.quota = { ...state.quota, ...u.quota }; }
+            paintMain();
+          });
+          it.test = { finished: true, done: r.shots.length, total: clients.length, shots: r.shots.map((s) => ({ name: s.name, os: s.os, status: 'complete', thumb: s.data, full: s.data })) };
+          it.url = r.testUrl;
+          if (r.quota) state.quota = { ...state.quota, ...r.quota };
+          if (r.missing) it.error = `не пришло скриншотов: ${r.missing}`;
+        } catch (error) { it.error = error.message; }
+        state.mgState = '';
+        paintQuota(); paintMain(); paintCost();
+      }
+    }
     async function run() {
       const n = cost();
       if (!n) return;
+      if (loginMode()) return runLogin();
       if (n > 20 && !root.confirm?.(`Запустить тест: ${n} превью из тарифа (${state.chosenLoc.size} лок. × ${state.chosen.size} клиент.)?`)) return;
       const clients = [...state.chosen];
       for (const l of state.locales.filter((x) => state.chosenLoc.has(x.code))) {
@@ -224,7 +309,8 @@
       const t = r.test;
       const head2 = h('div', 'display:flex;gap:10px;align-items:baseline;margin-bottom:8px');
       head2.append(h('b', 'font-size:14px', r.code.toUpperCase()), h('span', 'color:#cbd5e1;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap', r.subject || t?.subject || ''));
-      head2.append(h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…'));
+      head2.append(h('span', `font-size:12px;color:${r.error ? '#fca5a5' : t?.finished ? '#86efac' : '#93c5fd'}`, r.error ? `✕ ${r.error}` : r.id === 'mg' && !t ? `⏳ ${r.note || ''}` : !r.id ? 'Создаю тест…' : t ? (t.finished ? `✓ готово ${t.done}/${t.total}` : `⏳ ${t.done}/${t.total} — обычно 1–3 мин`) : '⏳ отправлено в Mailgun…'));
+      if (r.url) { const a = h('a', 'color:#93c5fd;font-size:12px', 'открыть в Mailgun ↗'); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; head2.append(a); }
       box.append(head2);
       const grid = h('div', 'display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px');
       for (const s of t?.shots || []) {
@@ -250,6 +336,11 @@
     }
     async function paintHistory() {
       main.textContent = '';
+      if (loginMode()) {
+        main.append(h('div', 'color:#8b97ab;margin-bottom:8px', 'Мы ничего не храним. Все ваши тесты лежат в Mailgun.'));
+        const a = h('a', 'color:#93c5fd', 'Открыть мои тесты в Mailgun ↗'); a.href = 'https://app.mailgun.com/inspect/email-testing'; a.target = '_blank'; a.rel = 'noopener';
+        main.append(a); return;
+      }
       main.append(h('div', 'color:#8b97ab', 'Загружаю историю…'));
       try {
         const r = await req('/api/inbox/tests');
@@ -265,11 +356,33 @@
     }
     function paint() {
       paintTabs();
+      paintQuota();
       paintSide();
       if (state.tab === 'history') paintHistory(); else paintMain();
     }
 
+    async function loadLogin() {
+      state.mgState = '';
+      sub.textContent = 'Ваш Mailgun · проверяю вход (фоновая вкладка)…';
+      paint();
+      try {
+        const r = await MG().status((u) => {
+          if (u.state === 'need_login') { state.mgState = 'need_login'; sub.textContent = 'Войдите в Mailgun во вкладке, которая открылась'; paintSide(); }
+        });
+        state.mgState = '';
+        state.quota = r.quota || null;
+        const keyOf = MG().clientKey;
+        state.clients = (r.clients || []).map((c) => ({ id: keyOf(c), mgId: c.id, name: c.name, os: c.os, category: /dark mode/i.test(c.os) ? 'Тёмная тема' : 'Светлая тема' }))
+          .sort((a, b) => (a.category === b.category ? 0 : a.category === 'Светлая тема' ? -1 : 1));
+        const defs = new Set(MG().pickDefaults(r.clients || []));
+        for (const c of state.clients) c.isDefault = defs.has(c.id);
+        state.chosen = new Set(state.clients.filter((c) => c.isDefault).map((c) => c.id));
+        sub.textContent = `Ваш Mailgun · вход через браузер${state.clients.length ? ` · клиентов: ${state.clients.length}` : ''}`;
+      } catch (error) { state.mgState = 'error'; sub.textContent = `✕ Mailgun: ${error.message}`; }
+      paint();
+    }
     async function load() {
+      if (loginMode()) return loadLogin();
       state.clients = []; state.chosen = new Set(); state.showConnect = false;
       try {
         try { state.status = await req('/api/inbox/status'); } catch (error) {
@@ -294,6 +407,7 @@
       const cur = String(o.current || '').toLowerCase();
       const first = state.locales.find((l) => l.code.toLowerCase() === cur) || state.locales.find((l) => /^en/i.test(l.code)) || state.locales[0];
       if (first) state.chosenLoc.add(first.code);
+      if (!MG()) await new Promise((r) => { const t = setTimeout(r, 1200); root.addEventListener?.('retkit:mailgun-ready', () => { clearTimeout(t); r(); }, { once: true }); });
       await load();
     })();
     return { close };
