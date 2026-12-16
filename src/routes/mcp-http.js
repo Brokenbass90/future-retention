@@ -20,6 +20,22 @@
 import { createRetkitMcpServer } from "../../mcp/retkit-mcp-server.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mcpKeyFromUrl, verifyMcpKey, noteMcpSeen, publicOrigin } from "../mcp-link.js";
+import { pollRelay, resolveRelay } from "../relay.js";
+import { BUILD_ID } from "../build-id.js";
+
+/**
+ * Прямая связь расширений RetKit (UCC, MoEngage) с агентом — без окна связи.
+ * Расширение один раз узнаёт личную ссылку человека (страница студии или окно
+ * связи) и дальше само опрашивает POST /mcp/<ключ>/relay/poll и отвечает в
+ * /relay/result. Пускает та же подпись в ключе, что и MCP, поэтому пароль
+ * студии расширению не нужен, а чужую очередь по чужому ключу не открыть.
+ */
+const DIRECT_RELAY = /^\/mcp\/([0-9a-fA-F]{48})\/relay\/(poll|result)\/?(?:\?.*)?$/;
+const DIRECT_CHANNELS = new Set(["moengage", "ucc"]);
+export function directRelayRoute(url) {
+  const match = DIRECT_RELAY.exec(String(url || ""));
+  return match ? { key: match[1], action: match[2] } : null;
+}
 
 const MAX_BODY_BYTES = 4 * 1024 * 1024;
 
@@ -104,6 +120,34 @@ export async function handleMcpHttp(request, response, { port, env = process.env
   if (url.startsWith("/.well-known/oauth-")) {
     response.writeHead(404, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     response.end(JSON.stringify({ error: "OAuth не используется: доступ даёт личная ссылка" }));
+    return;
+  }
+
+  const direct = directRelayRoute(url);
+  if (direct) {
+    const directToken = verifyMcpKey(direct.key);
+    const json = (status, payload) => {
+      if (response.headersSent) return;
+      response.writeHead(status, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+      response.end(JSON.stringify(payload));
+    };
+    if (!directToken) { json(404, { ok: false, error: "Ссылка студии неверна или устарела" }); return; }
+    if (request.method !== "POST") { json(405, { ok: false, error: "Используйте POST" }); return; }
+    let payload;
+    try { payload = (await readBody(request)) || {}; } catch (error) { json(400, { ok: false, error: error.message }); return; }
+    const channel = DIRECT_CHANNELS.has(payload.channel) ? payload.channel : "moengage";
+    if (direct.action === "poll") {
+      const status = payload.status && typeof payload.status === "object" ? { ...payload.status, direct: true } : null;
+      const command = await pollRelay(directToken, status, { channel, waitMs: 20_000 });
+      json(200, { ok: true, command, build: BUILD_ID });
+      return;
+    }
+    const done = resolveRelay(directToken, payload.id, {
+      ok: payload.ok === true,
+      result: payload.result ?? null,
+      error: payload.ok === true ? undefined : String(payload.error || "Ошибка в RetKit"),
+    }, channel);
+    json(200, { ok: done });
     return;
   }
 
