@@ -45,7 +45,9 @@ export function registerRelayRoutes(router, { sendJson, readRequestBody }) {
     const tool = String(body?.tool || "");
     const ucc = body?.channel === "ucc";
     if (!(ucc ? UCC_TOOLS : RELAY_TOOLS).has(tool)) { sendJson(response, 400, { ok: false, error: `Неизвестная команда RetKit${ucc ? " (UCC)" : ""}: ${tool}` }); return; }
-    const reply = await callRelay(tokenOf(request), tool, body?.args || {}, ucc ? { channel: "ucc", timeoutMs: 60_000 } : {});
+    // Heroku обрывает запрос через 30 с (503 Service Unavailable) — отвечаем раньше понятной ошибкой.
+    // Долгие действия MoEngage идут через /api/agent/moengage-op (job).
+    const reply = await callRelay(tokenOf(request), tool, body?.args || {}, ucc ? { channel: "ucc", timeoutMs: 25_000 } : { timeoutMs: 25_000 });
     sendJson(response, 200, reply);
   });
 

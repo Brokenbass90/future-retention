@@ -309,7 +309,7 @@ export function registerAgentRoutes(router, deps) {
    */
   // Долгие действия агента в MoEngage: ждут «Разрешить» у человека (до 5 мин) и сами идут минуты
   // (перенос всех локалей, инбокс-тест Mailgun). Через 24 с ответ становится job (retkit_job).
-  const MOENGAGE_OPS = new Set(["write_email", "set_subject", "ucc_import", "inbox_test"]);
+  const MOENGAGE_OPS = new Set(["write_email", "set_subject", "ucc_import", "inbox_test", "read_email", "switch_locale", "find_across_locales"]);
   post("/api/agent/moengage-op", async (request, response) => {
     try {
       const body = await readRequestBody(request);

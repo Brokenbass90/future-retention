@@ -1610,7 +1610,8 @@ server.registerTool(
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   async ({ locale, offset = 0, max_chars = 60000 }) => {
-    const data = await moengage("read_email", { locale });
+    const data = locale ? await moengageOp("read_email", { locale }) : await moengage("read_email", {});
+    if (data?.pending) return asText(data);
     const html = String(data?.html || "");
     const part = html.slice(offset, offset + max_chars);
     return asText({
@@ -1708,7 +1709,7 @@ server.registerTool(
     inputSchema: { locale: z.string().describe("Локаль, например FR_FR.") },
     annotations: { openWorldHint: false },
   },
-  async ({ locale }) => asText(await moengage("switch_locale", { locale }))
+  async ({ locale }) => asText(await moengageOp("switch_locale", { locale }))
 );
 
 server.registerTool(
@@ -1725,7 +1726,7 @@ server.registerTool(
     },
     annotations: { openWorldHint: false },
   },
-  async ({ query, replacement }) => asText(await moengage("find_across_locales", { query, replacement }))
+  async ({ query, replacement }) => asText(await moengageOp("find_across_locales", { query, replacement }))
 );
 
 server.registerTool(
