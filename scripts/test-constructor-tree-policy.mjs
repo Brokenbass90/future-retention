@@ -367,7 +367,8 @@ assert.equal(parseEmailColor("", { allowEmpty: true }), "", "empty fallback appe
 for (const unsafeColor of ["rgb(255, 119, 0)", "rgba(255, 119, 0, .5)", "#FF770080", "orange", "#12", "#12345G"]) {
   assert.equal(parseEmailColor(unsafeColor), null, `${unsafeColor} is rejected instead of leaking non-HEX colour into authored email styles`);
 }
-assert.doesNotMatch(constructorSource, /type="color"/, "constructor uses its own HEX palette instead of the OS RGB colour dialog");
+assert.match(constructorSource, /data-email-color-wheel=/, "constructor keeps an optional native color wheel inside its HEX palette popover");
+assert.match(constructorSource, /class="email-hex-input"/, "constructor exposes an explicit HEX input beside the palette popover");
 assert.match(functionSource("bindEmailColorControls"), /scheduleLivePreview\(\)/, "a committed valid HEX value refreshes the rendered email");
 assert.match(
   functionSource("bindEmailColorControls"),
