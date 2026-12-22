@@ -307,6 +307,21 @@ export function registerAgentRoutes(router, deps) {
    * Проверка всех локалей письма в MoEngage (RetKit проходит по вкладкам —
    * на 20+ локалях это дольше 30 секунд Heroku, поэтому через post с job).
    */
+  // Долгие действия агента в MoEngage: ждут «Разрешить» у человека (до 5 мин) и сами идут минуты
+  // (перенос всех локалей, инбокс-тест Mailgun). Через 24 с ответ становится job (retkit_job).
+  const MOENGAGE_OPS = new Set(["write_email", "set_subject", "ucc_import", "inbox_test"]);
+  post("/api/agent/moengage-op", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const tool = String(body?.tool || "");
+      if (!MOENGAGE_OPS.has(tool)) { sendJson(response, 400, { ok: false, error: `Неизвестное действие MoEngage: ${tool}` }); return; }
+      const reply = await callRelay(request.retkitActor?.token || "", tool, body?.args || {}, { timeoutMs: 9 * 60_000 });
+      sendJson(response, 200, reply);
+    } catch (error) {
+      sendJson(response, 500, { ok: false, error: error.message });
+    }
+  });
+
   post("/api/agent/moengage-lint", async (request, response) => {
     try {
       const body = await readRequestBody(request);

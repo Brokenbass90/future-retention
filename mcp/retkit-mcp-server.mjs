@@ -282,7 +282,7 @@ const SERVER_INSTRUCTIONS = [
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
   "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
-  "Письмо, открытое у человека в MoEngage, доступно через расширение RetKit: moengage_status (первым) → moengage_read_email → правка → moengage_write_email (с hash из чтения, после согласия человека). Замены во всех локалях — moengage_find_across_locales: вы готовите, нажимает человек. Проверка всех локалей (язык, перевод, пропуски, мусор) — moengage_lint_locales. Сохранение кампании в MoEngage — всегда кнопка человека.",
+  "Письмо, открытое у человека в MoEngage, доступно через расширение RetKit: moengage_status (первым) → moengage_read_email → правка → moengage_write_email (с hash из чтения) / moengage_set_subject. Перенос из UCC — moengage_transfer_from_ucc (сначала план, потом apply), проверка в почтовиках — moengage_inbox_test. Всё, что меняет письмо или тратит превью, человек подтверждает кнопкой «Разрешить» в RetKit; долгие ответы — pending + job → retkit_job. Замены во всех локалях — moengage_find_across_locales: вы готовите, нажимает человек. Проверка всех локалей (язык, перевод, пропуски, мусор) — moengage_lint_locales. Сохранение кампании в MoEngage — всегда кнопка человека.",
   "",
   "Чего не делать: не публиковать черновик и не сохранять письмо без подтверждения человека; не трогать письмо, которое студия называет занятым (его сейчас правит человек или другой агент); не выдумывать id блоков и имена слотов — спрашивайте retkit_get_block.",
 ].join("\n");
@@ -1239,6 +1239,12 @@ async function moengage(tool, args = {}) {
   return reply.result;
 }
 const asText = (value) => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] });
+/** Действие MoEngage, которое ждёт «Разрешить» у человека и может идти минуты: ответ сразу или pending + job. */
+async function moengageOp(tool, args = {}) {
+  const reply = await studioFetch("/api/agent/moengage-op", { method: "POST", body: { tool, args } });
+  if (reply?.ok === false) throw new Error(reply.error || "RetKit не ответил");
+  return reply?.result ?? reply;
+}
 
 server.registerTool(
   "retkit_open_studio",
@@ -1622,14 +1628,76 @@ server.registerTool(
       "Записать новый HTML открытой локали в редактор RetKit — как будто человек вставил его сам; RetKit " +
       "передаст его в редактор MoEngage со всеми своими проверками. Кампанию в MoEngage человек сохраняет сам. " +
       "Обязателен based_on_hash из moengage_read_email: если письмо успели изменить, запись откажется — перечитайте. " +
-      "Пишите только после согласия человека и присылайте HTML целиком.",
+      "У человека появится окно «Разрешить / Отклонить» — без его клика ничего не меняется. Присылайте HTML целиком. " +
+      "Ответ pending + job — ждёт человека: итог через retkit_job.",
     inputSchema: {
       html: z.string().describe("Полный новый HTML письма."),
       based_on_hash: z.string().describe("hash из moengage_read_email этой же локали."),
     },
     annotations: { destructiveHint: true, openWorldHint: false },
   },
-  async ({ html, based_on_hash }) => asText(await moengage("write_email", { html, based_on_hash }))
+  async ({ html, based_on_hash }) => asText(await moengageOp("write_email", { html, based_on_hash }))
+);
+
+server.registerTool(
+  "moengage_set_subject",
+  {
+    title: "MoEngage: заменить тему письма",
+    description:
+      "Записать тему (Subject) открытой локали или указанной locale (RetKit переключит вкладку). У человека появится " +
+      "окно «Разрешить / Отклонить» — без его клика ничего не меняется. Кампанию в MoEngage человек сохраняет сам. " +
+      "Ответ pending + job — ждёт человека: заберите итог через retkit_job.",
+    inputSchema: {
+      subject: z.string().describe("Новая тема."),
+      locale: z.string().optional().describe("Локаль, например VI_VN. Без неё — открытая."),
+    },
+    annotations: { destructiveHint: true, openWorldHint: false },
+  },
+  async ({ subject, locale }) => asText(await moengageOp("set_subject", { subject, locale }))
+);
+
+server.registerTool(
+  "moengage_transfer_from_ucc",
+  {
+    title: "MoEngage: перенести письмо из UCC",
+    description:
+      "Перенос письма UCC (открытого у человека во вкладке UCC) в письмо, открытое в MoEngage: HTML и тема всех локалей, " +
+      "футер UCC заменяется на блоки MoEngage, недостающие локали RetKit создаёт через «+ Locale». Без apply — только план " +
+      "(какие локали перепишутся, каких нет). С apply=true — у человека окно «Разрешить / Отклонить», затем перенос " +
+      "(минуты: pending + job → retkit_job). Открыто несколько писем UCC — ответ choose, повторите с id. Старое " +
+      "возвращается кнопкой «↶ Original»; кампанию сохраняет человек.",
+    inputSchema: {
+      apply: z.boolean().optional().describe("true — перенести (после разрешения человека). Без него — план."),
+      id: z.union([z.string(), z.number()]).optional().describe("id письма UCC, если открыто несколько."),
+    },
+    annotations: { destructiveHint: true, openWorldHint: false },
+  },
+  async ({ apply, id }) => asText(await moengageOp("ucc_import", { apply: apply === true, id }))
+);
+
+server.registerTool(
+  "moengage_inbox_test",
+  {
+    title: "MoEngage: инбокс-тест открытой локали (Mailgun)",
+    description:
+      "Отправить открытую локаль письма в Mailgun Inspect и получить скриншоты в почтовых клиентах (Gmail, Outlook, " +
+      "Apple Mail, тёмная тема). Тратит превью тарифа Mailgun, поэтому у человека окно «Разрешить / Отклонить». Нужен вход " +
+      "человека в его Mailgun в этом браузере. Идёт 1–3 минуты: pending + job → retkit_job. Скриншоты приходят картинками.",
+    inputSchema: {
+      max_clients: z.number().int().min(1).max(10).optional().describe("Сколько клиентов (по умолчанию 5 — набор RetKit)."),
+    },
+    annotations: { openWorldHint: true },
+  },
+  async ({ max_clients }) => {
+    const r = await moengageOp("inbox_test", { max_clients });
+    if (r?.pending) return asText(r);
+    const content = [{ type: "text", text: JSON.stringify({ locale: r?.locale, testUrl: r?.testUrl, quota: r?.quota, missing: r?.missing, clients: (r?.shots || []).map((x) => `${x.name} · ${x.os}`) }, null, 2) }];
+    for (const shot of r?.shots || []) {
+      const m = /^data:(image\/\w+);base64,(.+)$/.exec(String(shot.image || ""));
+      if (m) content.push({ type: "image", mimeType: m[1], data: m[2] });
+    }
+    return { content };
+  }
 );
 
 server.registerTool(
