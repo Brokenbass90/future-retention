@@ -90,6 +90,8 @@ import { saveUserBlockWithLifecycle } from "./block-library-review.js";
 import { rmSync as _rmSyncBlocks, existsSync as _existsSyncBlocks } from "node:fs";
 import "../public/canvas-slot-values.js";
 import { checkCanvasReady, describeLeftovers } from "./canvas-completeness.js";
+import { checkCanvasFit, describeFit } from "./block-fit.js";
+import "../public/text-quality.js";
 import { seeEmail, seeBlock } from "./agent-vision.js";
 import { attachPreviews } from "./block-previews.js";
 import {
@@ -364,6 +366,40 @@ export const TOOL_DEFINITIONS = [
         refLocale: { type: "string", description: "Эталон (по умолчанию en*)." },
         detail: { type: "string", enum: ["summary", "errors", "all"], description: "summary — только сводка; errors (по умолчанию) — сводка и ошибки; all — и предупреждения." },
         locale: { type: "string", description: "Показать строки только этой локали." },
+      },
+      required: [],
+    },
+  },
+  {
+    type: "function",
+    name: "check_texts",
+    description:
+      "Редакторская проверка ТЕКСТА (дополняет lint_locales, без модели и сети): длина темы/прехедера/кнопки/заголовка " +
+      "по роли, комплаенс брокера («guaranteed profit», «без риска»), сломанные подстановки, другие цены/проценты в переводе, " +
+      "«+0.54%» при словах «упали», раздувание кнопки в переводе, типографика, КАПС и «!!!», «click here». " +
+      "Без аргументов — все локали письма, открытого во вкладке «Код». С items/subject/preheader — проверяет эти тексты " +
+      "(черновик, который вы только пишете; письмо открывать не нужно). 🔴 исправьте сами, 🟡 покажите человеку.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        subject: { type: "string", description: "Тема письма." },
+        preheader: { type: "string", description: "Прехедер." },
+        items: {
+          type: "array",
+          description: "Тексты с ролями: role = subject | preheader | heading | subheading | cta | alt | body.",
+          items: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              role: { type: "string" }, text: { type: "string" }, locale: { type: "string" }, id: { type: "string" },
+            },
+            required: ["text"],
+          },
+        },
+        namespace: { type: "string", description: "Только этот namespace открытого письма." },
+        refLocale: { type: "string", description: "Эталон (по умолчанию en*)." },
+        detail: { type: "string", enum: ["errors", "all"], description: "errors — только 🔴; all (по умолчанию) — и 🟡." },
       },
       required: [],
     },
@@ -1147,7 +1183,8 @@ export const TOOL_DEFINITIONS = [
       "blocks arrive with ('Заголовок письма', 'Перейти', 'Короткая подсветка…'). " +
       "Call this BEFORE finish on the constructor surface. Leftover sample text is not a " +
       "style issue: the customer sees it in the sent campaign. " +
-      "Also flags Russian service text left inside an English email.",
+      "Also flags Russian service text left inside an English email, and checks that content FITS its slot: " +
+      "button/heading length, button without link, image without alt or not https (field fit).",
     parameters: { type: "object", additionalProperties: false, properties: {} },
   },
   {
@@ -1330,6 +1367,33 @@ export const TOOL_HANDLERS = {
 
   async lint_locales(args, ctx) {
     return lintNamespaces(ctx, args);
+  },
+
+  async check_texts(args, ctx) {
+    const TQ = globalThis.RetKitTextQuality;
+    if (!TQ) return { error: "text-quality не загружен" };
+    const detail = args?.detail === "errors" ? "errors" : "all";
+    const parts = [];
+    let ok = true;
+    const items = Array.isArray(args?.items) ? args.items.slice(0, 200) : [];
+    if (args?.subject) items.unshift({ id: "subject", role: "subject", text: args.subject });
+    if (args?.preheader) items.unshift({ id: "preheader", role: "preheader", text: args.preheader });
+    if (items.length) {
+      const r = TQ.checkItems(items);
+      ok = ok && r.ok;
+      parts.push(TQ.format(r, { detail }));
+    }
+    if (!items.length || args?.namespace) {
+      const list = (ctx?.namespaces || []).filter((ns) => ns && !ns.builtin && ns.locales && typeof ns.locales === "object"
+        && (!args?.namespace || ns.name === args.namespace || ns.namespace === args.namespace));
+      for (const ns of list) {
+        const r = TQ.checkLocales({ locales: ns.locales, refCode: args?.refLocale || ns.referenceLocale });
+        ok = ok && r.ok;
+        parts.push(`[${ns.namespace || ns.name}] ${TQ.format(r, { detail })}`);
+      }
+      if (!list.length && !items.length) return { error: "нечего проверять: передайте items/subject или откройте письмо во вкладке «Код»" };
+    }
+    return { ok, report: parts.join("\n") };
   },
 
   async compare_locales(args, ctx) {
@@ -2228,12 +2292,19 @@ export const TOOL_HANDLERS = {
     if (!canvas.length) return { ok: true, note: "На канвасе пусто — проверять нечего." };
     // Образцовые значения берём из живой библиотеки, а не из списка в коде:
     // добавили блок с новым демо-текстом — проверка узнает о нём сама.
-    const result = checkCanvasReady({ canvas: mergedCanvas(ctx), blocks: listCanonicalBlocks() });
+    const merged = mergedCanvas(ctx);
+    const catalog = listCanonicalBlocks();
+    const result = checkCanvasReady({ canvas: merged, blocks: catalog });
+    // Влезает ли содержимое: длины по роли слота, кнопка без ссылки, картинка без alt/https.
+    // На ok не влияет — им управляет только образцовый текст (по нему агента возвращают дособирать).
+    let fit = null;
+    try { fit = checkCanvasFit({ canvas: merged, blocks: catalog }); } catch { fit = null; }
     return {
       ok: result.ready,
       language: result.language,
       leftovers: result.leftovers,
-      message: describeLeftovers(result),
+      ...(fit ? { fit: { ok: fit.ok, errors: fit.errors, warnings: fit.warnings, issues: fit.issues.slice(0, 40) } } : {}),
+      message: [describeLeftovers(result), fit ? describeFit(fit) : ""].filter(Boolean).join("\n\n"),
     };
   },
 

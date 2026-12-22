@@ -22,6 +22,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { specTemplate, checkSpec, formatSpecCheck } from "../src/email-spec.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import url from "node:url";
@@ -279,6 +280,7 @@ const SERVER_INSTRUCTIONS = [
   "Вкладка зависла или устарела после деплоя — retkit_studio_control (reload / reset).",
   "Любое письмо открывайте сами: retkit_open_mail (brand, mail, page constructor|code) — в открытой у человека вкладке, без его кликов.",
   "Состояние студии — retkit_studio_status (первым): что открыто, есть ли несохранённые правки, не нужна ли человеку F5 после деплоя.",
+  "Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
   "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
@@ -1321,6 +1323,98 @@ server.registerTool(
     const data = await studioFetch("/api/agent/build", { method: "POST", body: { locales } });
     if (data?.ok === false && data?.error) throw new Error(data.error);
     return asText(data.result ?? data);
+  }
+);
+
+/* ─── Спек письма и макет из Figma ─────────────────────────────────────────── */
+
+server.registerTool(
+  "retkit_spec_template",
+  {
+    title: "Шаблон спека письма",
+    description:
+      "Шаблон брифа письма (бренд, цель, аудитория, локали, тема, секции, ссылки/UTM, риск-блок, макет). " +
+      "Отдайте человеку заполнить, если задача пришла без деталей; заполненное проверьте retkit_check_spec.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async () => asText(specTemplate())
+);
+
+server.registerTool(
+  "retkit_check_spec",
+  {
+    title: "Проверить спек письма",
+    description:
+      "Проверить спек ДО сборки: чего не хватает (❔), ошибки (🔴: кнопка без ссылки, неверная локаль, тема не влезает, " +
+      "обещание дохода без риска), замечания (🟡: нет прехедера/UTM, переменная не описана, много кнопок). " +
+      "Спек готов — собирайте письмо по нему; не готов — спросите человека ровно о ❔ и 🔴, одним сообщением.",
+    inputSchema: {
+      spec: z.record(z.string(), z.any()).describe("Спек объектом: brand, name, goal, audience, kind, destination, send, locales, referenceLocale, subject, preheader, sections[{type, heading, text, cta, url, image}], placeholders, utm, riskWarning, design, deadline, requester."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ spec }) => {
+    let brands = [];
+    try {
+      const data = await studioFetch("/api/brands");
+      brands = (data?.brands || []).map((b) => String(b?.id || "")).filter(Boolean);
+    } catch { /* без списка брендов проверим остальное */ }
+    const result = checkSpec(spec, { brands });
+    return asText(formatSpecCheck(result));
+  }
+);
+
+server.registerTool(
+  "retkit_figma_design",
+  {
+    title: "Макет из Figma (последний присланный)",
+    description:
+      "Последний фрейм, присланный плагином RetKit из Figma: картинка фрейма, секции, тексты, стиль (цвета, кнопка, шрифт) " +
+      "и подбор блоков студии под каждую секцию. По нему собирайте письмо (retkit_canvas_batch) и сверяйте результат " +
+      "(retkit_see_email) с картинкой. Если макета нет — ответ скажет человеку, как его прислать. " +
+      "Скриншот, вставленный человеком прямо в чат, тоже годится как макет.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async () => {
+    const data = await studioFetch("/api/figma/inbox?since=0");
+    const design = data?.design;
+    const importUrl = `${PUBLIC_URL || STUDIO_URL}/api/figma/import`;
+    if (!design) {
+      return asText([
+        "Макета нет. Как прислать (один раз поставить плагин):",
+        "1. Figma desktop → Plugins → Development → Import plugin from manifest… → файл figma-plugin/manifest.json из папки студии.",
+        "2. Выделить фрейм письма → Plugins → Development → RetKit — Send frame to Studio.",
+        `3. В поле адреса плагина вставить: ${importUrl} → «Отправить в студию».`,
+        "Чужой файл «только просмотр» — сначала File → Save as copy.",
+        "Проще всего: вставить скриншот фрейма прямо в чат.",
+      ].join("\n"));
+    }
+    const plan = design.plan || {};
+    const sections = (plan.sections || []).slice(0, 30).map((sec) => ({
+      n: sec.order, role: sec.role || "", name: sec.name || "",
+      size: `${sec.width}×${sec.height}`, columns: sec.columns, background: sec.background || undefined,
+      texts: (sec.texts || []).slice(0, 10).map((t) => `${String(t?.text || "").slice(0, 200)} · ${t?.size || "?"}px ${t?.weight || ""} ${t?.color || ""}`.trim()),
+      images: (sec.images || []).map((im) => `${im.width}×${im.height} ${im.role === "background" ? "фоном" : "в контенте"}${im.url ? " " + im.url : ""}`),
+    }));
+    const text = {
+      received: design.receivedAt,
+      frame: design.selection,
+      summary: design.summary,
+      blocks: design.matchSummary || null,
+      frameSize: plan.frame || null,
+      palette: plan.palette || null,
+      warnings: plan.warnings || [],
+      sections,
+    };
+    if (text.frame) text.frame = { ...text.frame, preview: text.frame.preview ? "(картинка ниже)" : "" };
+    const content = [{ type: "text", text: JSON.stringify(text, null, 2).slice(0, 20000) }];
+    const preview = String(design.selection?.preview || "");
+    const m = preview.match(/^data:(image\/[a-z+]+);base64,(.+)$/);
+    if (m) content.push({ type: "image", data: m[2], mimeType: m[1] });
+    else if (/^https:/.test(preview)) content.push({ type: "text", text: `Картинка фрейма: ${preview}` });
+    return { content };
   }
 );
 
