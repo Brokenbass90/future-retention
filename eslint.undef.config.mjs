@@ -24,6 +24,8 @@ const browser = {
   StudioChat: 'readonly', refreshAssetPanel: 'readonly', module: 'readonly', require: 'readonly',
 };
 export default [
+  // Сторонние библиотеки (минифицированный чужой код) — не наш, не проверяем.
+  { ignores: ['public/vendor/**'] },
   { files: ['server.js', 'src/**/*.js', 'mcp/**/*.mjs'], languageOptions: { ecmaVersion: 2024, sourceType: 'module', globals: node }, rules: { 'no-undef': 'error' } },
   { files: ['src/shot.js'], languageOptions: { globals: { document: 'readonly' } } },
   { files: ['public/**/*.js'], languageOptions: { ecmaVersion: 2024, sourceType: 'script', globals: browser }, rules: { 'no-undef': 'error' } },
