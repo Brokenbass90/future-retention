@@ -365,7 +365,7 @@
     return r;
   }
 
-  let reviewOpen = true;
+  let reviewOpen = false; // по умолчанию — одна строка; разворачивает человек (или клик в окне 🧪)
   const ROLE_RU = { title: 'заголовок', heading: 'заголовок', subtitle: 'подзаголовок', greeting: 'приветствие', text: 'абзац', body: 'абзац', highlight: 'выделение', note: 'примечание', button: 'кнопка', cta: 'кнопка' };
 
   /** Где в письме стоит текст block_NN: uid блока холста. */
