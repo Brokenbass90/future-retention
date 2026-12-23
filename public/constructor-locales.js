@@ -603,6 +603,7 @@
       row.className = 'c-batch-row';
       row.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px';
       row.innerHTML = `<b style="font-size:12px;white-space:nowrap">📦 Пакет · ${batch.items.length}</b><div class="c-loc-tabs" style="flex-wrap:wrap">${tabs}</div>
+        <button type="button" class="c-loc-btn" data-act="batch-code" title="Все письма пакета — в «Код»: там каждое письмо со своими локалями, переключение, ZIP">→ Пакет в «Код»</button>
         <button type="button" class="c-loc-btn" data-act="batch-zip" title="Все письма пакета на всех локалях + subjects.csv">⬇ ZIP пакета</button>
         <button type="button" class="c-loc-btn" data-act="batch-close" title="Удалить пакет: все письма и их локали. Мастер останется на холсте">🗑 Удалить пакет</button>`;
       bar.style.flexWrap = 'wrap';
@@ -618,6 +619,7 @@
         switchItem(Number(el.dataset.batch));
       }));
       row.querySelector('[data-act="batch-zip"]')?.addEventListener('click', () => exportBatchZip());
+      row.querySelector('[data-act="batch-code"]')?.addEventListener('click', () => host?.batchToCode?.());
       row.querySelector('[data-act="batch-close"]')?.addEventListener('click', () => {
         if (confirm(`Удалить пакет: ${batch.items.length} писем и все их локали? Мастер останется на холсте.`)) deleteBatch();
       });

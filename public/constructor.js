@@ -5095,6 +5095,7 @@ function mountConstructorLocales() {
       return { bound: candidates.length, candidates: candidates.length };
     },
     // Пакет: открыто другое письмо — имя письма (для «→ UCC», ZIP и сохранения) берём его.
+    batchToCode: () => transferBatchToCode(),
     onBatchSwitch: (item) => {
       const input = $("mailName");
       if (input && item?.slug) input.value = item.slug;
@@ -6248,6 +6249,58 @@ async function transferToCode() {
   }
 }
 document.getElementById("toCodeBtn")?.addEventListener("click", transferToCode);
+
+/**
+ * Весь пакет — в «Код». Каждое письмо пакета уходит своей рабочей копией (X_preview)
+ * со СВОИМ набором локалей: в «Коде» локали хранятся по письму и при сборке пишутся
+ * в общую базу vendor/data — с одним общим «batch» письма затирали бы друг друга.
+ * В «Коде» над письмом появляется строка «📦 Пакет»: переключение писем, ZIP, закрыть.
+ */
+async function transferBatchToCode() {
+  const api = window.RetKitConstructorLocales;
+  const batch = api?.batch;
+  if (!batch?.items?.length) { alert("Пакета нет — перетащите папку с письмами на мастер."); return; }
+  const ws = browserWorkspaceId();
+  const brand = "X_preview";
+  const keep = batch.current;
+  const out = [];
+  const failed = [];
+  for (let i = 0; i < batch.items.length; i += 1) {
+    api.switchItem(i);
+    const item = api.batch.items[i];
+    const data = api.data;
+    const slug = item.slug;
+    const ns = `${slug.replace(/-/g, "_")}_${ws}`.replace(/[^A-Za-z0-9_]/g, "_");
+    flashCanvasHint(`«Код»: ${i + 1}/${batch.items.length} — ${item.title}`, 3000);
+    try {
+      const blocks = JSON.parse(JSON.stringify(canvasToBlocks()).replace(/\$\{\{\s*([A-Za-z0-9_-]+)\.block_/g, (m, name) => (name === data.name ? "${{ " + ns + ".block_" : m)));
+      const mailName = `${slug}-${ws}`;
+      const res = await fetch("/api/compose-save", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brand, mailName, blocks, force: true, ...campaignPayload(), ...sourceSkeletonPayload() }),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      const mail = d.mail || `mail-${mailName}`;
+      // Локали письма — в «Код» (тот же ключ, что у переноса одного письма), с темой в txt.
+      const key = `wb-namespaces:${encodeURIComponent(brand)}/${encodeURIComponent(mail)}`;
+      const localeRaw = {};
+      for (const [code, list] of Object.entries(data.locales)) {
+        const subject = data.subjects?.[code] ? `Subject: ${data.subjects[code]}\n\n` : "";
+        localeRaw[code] = subject + (list || []).map((b) => `{{${b}}}`).join("\n\n");
+      }
+      localStorage.setItem(key, JSON.stringify([{ id: `ns-${Date.now().toString(36)}${i}`, name: ns, locales: JSON.parse(JSON.stringify(data.locales)), localeRaw, localeIssues: {}, referenceLocale: data.ref }]));
+      out.push({ title: item.title, slug, mail, ns, locales: data.order, subjects: data.subjects || {} });
+    } catch (error) {
+      failed.push(`${item.title}: ${error.message}`);
+    }
+  }
+  api.switchItem(keep);
+  if (!out.length) { alert("Не перенеслось ни одно письмо:\n" + failed.join("\n")); return; }
+  try { localStorage.setItem("retkit-code-batch-v1", JSON.stringify({ brand, master: api.batch?.master || "", items: out, current: 0, createdAt: Date.now() })); } catch {}
+  if (failed.length) alert(`Перенесено ${out.length}, не перенеслось ${failed.length}:\n${failed.join("\n")}`);
+  window.location.href = "/workbench?brand=" + encodeURIComponent(brand) + "&mail=" + encodeURIComponent(out[0].mail);
+}
 
 document.getElementById("clearCanvasBtn")?.addEventListener("click", clearCanvas);
 
