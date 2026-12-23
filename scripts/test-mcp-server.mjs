@@ -78,6 +78,19 @@ async function toolError(cl, name, args) {
   return String(result.content?.[0]?.text || "");
 }
 
+/* ─── 0. retkit_call достаёт и инструменты самого сервера (кеш списка в чате) ── */
+{
+  const r = await client.callTool({ name: "retkit_call", arguments: { tool: "retkit_spec_template", args: {} } });
+  check("retkit_call → retkit_spec_template (инструмент сервера)", !r.isError && /Spec|спек|Тема|Subject/i.test(String(r.content?.[0]?.text || "")), String(r.content?.[0]?.text || "").slice(0, 160));
+  const short = await client.callTool({ name: "retkit_call", arguments: { tool: "spec_template", args: {} } });
+  check("retkit_call без префикса retkit_", !short.isError);
+  const listed = await client.callTool({ name: "retkit_call", arguments: { tool: "list" } });
+  const names = String(listed.content?.[0]?.text || "");
+  check("list показывает инструменты сервера", names.includes("retkit_batch_open") && names.includes("retkit_batch_place"));
+  const bad = await client.callTool({ name: "retkit_call", arguments: { tool: "retkit_batch_open", args: {} } });
+  check("retkit_call проверяет параметры", bad.isError && /Параметры|item/.test(String(bad.content?.[0]?.text || "")), String(bad.content?.[0]?.text || "").slice(0, 160));
+}
+
 /* ─── 1. Клиент видит инструменты ────────────────────────────────────────── */
 {
   const { tools } = await client.listTools();

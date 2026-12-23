@@ -273,7 +273,7 @@ const SERVER_INSTRUCTIONS = [
   "",
   "Локали и вёрстка письма в студии: письмо должно быть открыто у человека во вкладке «Код» — инструменты видят его оттуда; правки локалей и плейсхолдеры применяются там сразу (человек откатывает), прямая правка HTML приходит с diff на подтверждение. Флоу перевода: retkit_email_texts (тексты по порядку) → set_locale_blocks (язык письма и en) → retkit_place_placeholders (сам подберёт якорную локаль, пишет в Pug и пересобирает) → set_locale_blocks (переводы) → retkit_build_mail (проверить итог по локалям) → retkit_lint_locales (🔴 исправить самим, 🟡 показать человеку; сводка приходит и в ответах set_locale_blocks — поле localeLint). Для писем из базы RTL на ar/ur делает сборка. Переводите сами, модель студии для этого не нужна: retkit_get_namespace_blocks (исходная локаль) → перевод → retkit_set_locale_blocks (вся локаль целиком, тот же порядок блоков). translate_locale_txt и create_locale с translate=true требуют ключа студии — не используйте их.",
   "",
-  "Переходы: retkit_open_in_code (холст → «Код») и retkit_open_in_constructor («Код» → холст) — ходите сами, человеку нажимать не нужно. Если нужного инструмента нет в вашем списке (клиент закешировал старый), вызывайте его через retkit_call.",
+  "Переходы: retkit_open_in_code (холст → «Код») и retkit_open_in_constructor («Код» → холст) — ходите сами, человеку нажимать не нужно. Если нужного инструмента нет в вашем списке (клиент закешировал старый список на весь чат), вызывайте его через retkit_call — tool = полное имя (retkit_batch_open, moengage_read_email…) и args; tool=\"list\" — все имена. Новый чат для этого не нужен.",
   "",
   "Холст конструктора: retkit_read_canvas → retkit_update_canvas_block / remove / add / move (по uid), много правок — retkit_canvas_batch одним вызовом. Правка видна у человека сразу. Локали в конструкторе: если retkit_read_canvas вернул locales (человек загрузил папку 📁), текст слота привязывается к строке локали значением ${{ <namespace>.block_NN }}$ (retkit_update_canvas_block; NN — номер в locales.referenceBlocks). Превью и «⬇ ZIP» подставляют каждую локаль сами; locales.lint — сводка проверки локалей.",
   "Ответ pending + job — дело длиннее 25 секунд: заберите итог через retkit_job.",
@@ -293,6 +293,18 @@ const server = new McpServer(
   { name: "retkit-email-studio", version: "1.0.0" },
   { instructions: SERVER_INSTRUCTIONS }
 );
+
+// Каждый инструмент этого сервера доступен и через retkit_call по имени: клиент
+// (claude.ai) кеширует список инструментов на весь чат, и новый инструмент после
+// деплоя виден по имени только в новом чате. Через retkit_call — сразу, в любом чате.
+const LOCAL_TOOLS = new Map();
+{
+  const registerTool = server.registerTool.bind(server);
+  server.registerTool = (name, def, handler) => {
+    LOCAL_TOOLS.set(name, { def, handler });
+    return registerTool(name, def, handler);
+  };
+}
 
 /* ─── Инструменты ─────────────────────────────────────────────────────────── */
 
@@ -1611,7 +1623,7 @@ server.registerTool(
     },
     annotations: { openWorldHint: false },
   },
-  async ({ tool, args = {}, brand, mail }) => {
+  async ({ tool, args = {}, brand, mail }, extra) => {
     if (tool === "list") {
       const listed = await studioFetch("/api/agent/tools");
       return asText([
@@ -1625,6 +1637,8 @@ server.registerTool(
         { name: "canvas_batch", browserOnly: true, params: ["ops"] },
         { name: "canvas_images", browserOnly: true, params: [] },
         ...(listed?.tools || []).map((t) => ({ name: t.name, browserOnly: t.browserOnly, params: Object.keys(t.parameters?.properties || {}) })),
+        // Инструменты MCP-сервера — их тоже можно звать здесь по полному имени.
+        ...[...LOCAL_TOOLS.entries()].filter(([n]) => n !== "retkit_call").map(([n, t]) => ({ name: n, server: true, params: Object.keys(t.def?.inputSchema || {}) })),
       ]);
     }
     // Инструменты, которые живут в самом MCP-сервере (клиент мог закешировать
@@ -1667,7 +1681,19 @@ server.registerTool(
     }
     const listed = await cachedToolList(STUDIO_URL, () => studioFetch("/api/agent/tools"));
     const known = (listed?.tools || []).find((t) => t.name === tool);
-    if (!known) throw new Error(`У студии нет инструмента «${tool}». Вызовите retkit_call с tool="list".`);
+    if (!known) {
+      // Инструмент самого MCP-сервера (retkit_batch_open, retkit_see_email, moengage_*…):
+      // по полному имени или без префикса retkit_.
+      const name = String(tool).trim();
+      const local = LOCAL_TOOLS.get(name) || LOCAL_TOOLS.get(`retkit_${name}`);
+      if (local && name !== "retkit_call" && name !== "call") {
+        const schema = z.object(local.def?.inputSchema || {}).passthrough();
+        const parsed = schema.safeParse(args || {});
+        if (!parsed.success) throw new Error(`Параметры не подходят: ${parsed.error.issues.map((i) => `${i.path.join(".") || "args"} — ${i.message}`).join("; ")}`);
+        return local.handler(parsed.data, extra);
+      }
+      throw new Error(`Нет инструмента «${tool}». Вызовите retkit_call с tool="list".`);
+    }
     const data = known.browserOnly
       ? await studioFetch("/api/agent/canvas-call", { method: "POST", body: { tool, args } })
       : await studioFetch("/api/agent/call", { method: "POST", body: { tool, args, context: { brand, mail, surface: "workbench", publicUrl: PUBLIC_URL } } });
