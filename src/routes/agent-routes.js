@@ -28,6 +28,7 @@ import { extractEmailTexts } from "../email-texts.js";
 import { createHash } from "node:crypto";
 import { BUILD_ID } from "../build-id.js";
 import { imageNeedsFrom } from "../canvas-images.js";
+import { prettyHtml } from "./locale-tools-routes.js";
 
 /** Черновик HTML-правок своего агента: правки копятся, а не перетирают друг друга. */
 const agentHtmlDrafts = new Map();
@@ -327,6 +328,48 @@ export function registerAgentRoutes(router, deps) {
   // Долгие действия агента в MoEngage: ждут «Разрешить» у человека (до 5 мин) и сами идут минуты
   // (перенос всех локалей, инбокс-тест Mailgun). Через 24 с ответ становится job (retkit_job).
   const MOENGAGE_OPS = new Set(["write_email", "set_subject", "ucc_import", "inbox_test", "read_email", "switch_locale", "find_across_locales"]);
+  /**
+   * UCC: справочники стенда (бренды, компании, микросервисы, категории, отправители, пресеты, локали)
+   * — их отдаёт RetKit UCC Export во вкладке UCC человека.
+   */
+  post("/api/agent/ucc-options", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const reply = await callRelay(request.retkitActor?.token || "", "options", { env: body?.env || "int", brand_id: body?.brand_id }, { channel: "ucc", timeoutMs: 60_000 });
+      sendJson(response, 200, reply);
+    } catch (error) {
+      sendJson(response, 500, { ok: false, error: error.message });
+    }
+  });
+
+  /**
+   * UCC: создать (или обновить по имени) письма из конструктора — пакет или открытое письмо.
+   * HTML собирает вкладка конструктора и сразу уходит мосту в UCC: агенту возвращаются только итоги.
+   * Запись — после «Создать» человека в окне UCC (одно окно на пакет). Set as Ready — никогда.
+   */
+  post("/api/agent/ucc-create", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const token = request.retkitActor?.token || "";
+      const env = String(body?.env || "int").toLowerCase() === "prod" ? "prod" : "int";
+      const exported = await callRelay(token, "batch", { action: "export", only: Array.isArray(body?.only) ? body.only : null }, { channel: "constructor", timeoutMs: 170_000 });
+      if (!exported?.ok) { sendJson(response, 200, exported?.error ? exported : { ok: false, error: "Конструктор не ответил — откройте его и повторите." }); return; }
+      const names = body?.names && typeof body.names === "object" ? body.names : {};
+      const prefix = String(body?.prefix || "");
+      const items = (exported.result?.items || []).map((it) => ({
+        name: String(names[it.slug] || `${prefix}${it.slug}`),
+        locales: it.locales.map((l) => ({ code: l.code, subject: l.subject, html: prettyHtml(l.html) })),
+      }));
+      if (!items.length) { sendJson(response, 200, { ok: false, error: "Нечего переносить: в конструкторе нет писем с локалями." }); return; }
+      const problems = (exported.result?.items || []).filter((it) => it.problems?.length).map((it) => `${it.slug}: ${it.problems.join("; ")}`);
+      const reply = await callRelay(token, "create_templates", { env, like: body?.like, params: body?.params || {}, items, dryRun: body?.dryRun === true }, { channel: "ucc", timeoutMs: 9 * 60_000 });
+      if (reply?.ok && problems.length) reply.result = { ...reply.result, studioProblems: problems };
+      sendJson(response, 200, reply);
+    } catch (error) {
+      sendJson(response, 500, { ok: false, error: error.message });
+    }
+  });
+
   post("/api/agent/moengage-op", async (request, response) => {
     try {
       const body = await readRequestBody(request);

@@ -108,7 +108,9 @@ async function toolError(cl, name, args) {
   for (const expected of ["ucc_status", "ucc_list_templates", "ucc_read_email", "ucc_check_placeholders", "ucc_preview_text", "ucc_open_check"]) {
     check(`есть ${expected}`, names.includes(expected));
   }
-  check("ucc_* только читают", uccTools.length >= 6 && uccTools.every((tool) => tool.annotations?.readOnlyHint === true && !tool.annotations?.destructiveHint));
+  const uccRead = uccTools.filter((tool) => tool.name !== "ucc_create_emails");
+  check("ucc_* (кроме создания) только читают", uccRead.length >= 7 && uccRead.every((tool) => tool.annotations?.readOnlyHint === true && !tool.annotations?.destructiveHint));
+  check("ucc_create_emails помечен как запись", tools.find((tool) => tool.name === "ucc_create_emails")?.annotations?.destructiveHint === true);
 }
 
 /* ─── 2. Каталог отдаётся компактно и фильтруется ────────────────────────── */

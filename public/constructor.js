@@ -5354,7 +5354,11 @@ async function agentRelayLoop() {
           // Пакет писем на мастере: агент видит все письма и открывает нужное сам.
           const api = window.RetKitConstructorLocales;
           const args = command.args || {};
-          if (!api?.batch) reply = { ok: false, error: "Пакета нет: человек перетаскивает папку с папками писем на конструктор (мастер на холсте)." };
+          if (args.action === "export") {
+            // HTML всех локалей (пакет или открытое письмо) — для переноса в UCC; агенту не показывается.
+            try { reply = { ok: true, result: { items: await api.exportHtml({ only: args.only }) } }; }
+            catch (error) { reply = { ok: false, error: error.message }; }
+          } else if (!api?.batch) reply = { ok: false, error: "Пакета нет: человек перетаскивает папку с папками писем на конструктор (мастер на холсте)." };
           else if (args.action === "open") {
             const items = api.batch.items;
             const i = Number.isInteger(args.item) ? args.item : items.findIndex((it) => it.slug === String(args.item) || it.title === String(args.item));

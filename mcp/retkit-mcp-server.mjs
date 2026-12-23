@@ -2064,6 +2064,62 @@ const uccId = z.union([z.string(), z.number()]).optional().describe("id пись
 const uccKind = z.enum(["email", "preset"]).optional().describe("email (по умолчанию) или preset.");
 
 server.registerTool(
+  "ucc_options",
+  {
+    title: "UCC: что можно выбрать для нового письма",
+    description:
+      "Справочники стенда UCC (env int|prod): бренды, компании, микросервисы, категории, отправители (с brand_id), пресеты, локали " +
+      "и sets — готовые наборы параметров из существующих писем (like = id такого письма). Нужна открытая вкладка UCC с RetKit на связи (ucc_status).",
+    inputSchema: {
+      env: z.enum(["int", "prod"]).optional().describe("int (по умолчанию) или prod"),
+      brand_id: z.union([z.string(), z.number()]).optional().describe("Показать отправителей этого бренда."),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ env, brand_id }) => {
+    const data = await studioFetch("/api/agent/ucc-options", { method: "POST", body: { env, brand_id } });
+    if (data?.ok === false) throw new Error(data.error || "UCC не ответил");
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
+  "ucc_create_emails",
+  {
+    title: "UCC: создать письма из конструктора",
+    description:
+      "Создать в UCC (env int|prod) письма из конструктора: пакет (each письмо → свой шаблон) или открытое письмо — со всеми локалями и темами. " +
+      "HTML собирает студия и передаёт мосту сама (в ответе только итоги). Параметры: like = id/имя письма-образца (бренд, компания, " +
+      "микросервис, категория, отправитель, пресет — как у него; смотрите ucc_options), params переопределяют отдельные поля. " +
+      "Имя письма = slug (или names[slug], prefix). Письмо с тем же именем не дублируется — обновляются его локали. " +
+      "Сначала dryRun=true (план без записи) → покажите человеку → без dryRun: у человека в UCC окно «Создать» (одно на пакет). " +
+      "PROD — только когда человек прямо сказал. Set as Ready не нажимается. Ответ pending + job — ждёт человека: retkit_job.",
+    inputSchema: {
+      env: z.enum(["int", "prod"]).optional(),
+      like: z.union([z.string(), z.number()]).optional().describe("id или имя письма-образца с нужными параметрами"),
+      params: z.object({
+        brand_id: z.union([z.string(), z.number()]).optional(),
+        company_id: z.union([z.string(), z.number()]).optional(),
+        microservice_name: z.string().optional(),
+        email_category_id: z.union([z.string(), z.number()]).optional(),
+        email_sender_id: z.union([z.string(), z.number()]).optional(),
+        preset_id: z.union([z.string(), z.number()]).optional(),
+      }).optional(),
+      only: z.array(z.string()).optional().describe("Только эти письма пакета (slug)."),
+      names: z.record(z.string()).optional().describe("Свои имена: { slug: имя в UCC }"),
+      prefix: z.string().optional().describe("Приставка к имени, например retention."),
+      dryRun: z.boolean().optional(),
+    },
+    annotations: { destructiveHint: true, openWorldHint: true },
+  },
+  async (args) => {
+    const data = await studioFetch("/api/agent/ucc-create", { method: "POST", body: args });
+    if (data?.ok === false) throw new Error(data.error || "Не получилось");
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
   "ucc_status",
   {
     title: "UCC: что открыто",

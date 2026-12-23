@@ -602,6 +602,42 @@
     };
   }
 
+  /**
+   * HTML всех локалей для переноса (UCC): пакет — каждое письмо (only — список slug),
+   * без пакета — открытое письмо. → [{ slug, title, locales: [{ code, subject, html }] }]
+   */
+  async function exportHtml({ only = null } = {}) {
+    if (!host?.buildHtml) throw new Error('конструктор не готов');
+    const rtl = (html, code) => (host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
+    if (!batch) {
+      if (!data) throw new Error('в конструкторе нет локалей: перетащите папку письма или пакет');
+      const name = (typeof document !== 'undefined' && document.getElementById('mailName')?.value?.trim()) || data.name;
+      const locales = [];
+      for (const code of data.order) locales.push({ code, subject: data.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) });
+      return [{ slug: name, title: name, locales }];
+    }
+    const keep = batch.current;
+    if (data) batch.items[keep].data = clone(data);
+    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
+    const want = Array.isArray(only) && only.length ? new Set(only.map(String)) : null;
+    const out = [];
+    try {
+      for (const item of batch.items) {
+        if (want && !want.has(item.slug) && !want.has(item.title)) continue;
+        data = clone(item.data);
+        if (item.canvas && host?.setCanvas) host.setCanvas(item.canvas, { quiet: true });
+        const locales = [];
+        for (const code of item.data.order) locales.push({ code, subject: item.data.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) });
+        out.push({ slug: item.slug, title: item.title, problems: item.problems || [], locales });
+      }
+    } finally {
+      data = clone(batch.items[keep].data);
+      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
+      render();
+    }
+    return out;
+  }
+
   /** ZIP всего пакета: <письмо>/<локаль>/index.html + subjects.csv. */
   async function exportBatchZip() {
     if (!batch || !host?.buildHtml) return;
@@ -1344,7 +1380,7 @@
   root.RetKitConstructorLocales = {
     mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, orderOf, fixOrder, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
-    markTokens, tokenIndex, setLocaleString, setLocaleBlocks, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
+    markTokens, tokenIndex, setLocaleString, setLocaleBlocks, exportHtml, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },
     get data() { return data ? JSON.parse(JSON.stringify(data)) : null; },
     get lint() { return lint; },
