@@ -1,0 +1,11 @@
+Subject: Your deposit has been received
+
+{{Deposit received}}
+
+{{Dear Trader,}}
+
+{{We have received your deposit and credited it to your account.}}
+
+{{You can check the details in your transaction history.}}
+
+{{View history}}

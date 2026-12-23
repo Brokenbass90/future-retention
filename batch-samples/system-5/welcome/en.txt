@@ -1,0 +1,11 @@
+Subject: Welcome to IQ Broker
+
+{{Welcome aboard}}
+
+{{Dear Trader,}}
+
+{{Your account is ready. You can explore the platform and practice on a free demo account.}}
+
+{{When you feel confident, make your first deposit and start trading.}}
+
+{{Open platform}}

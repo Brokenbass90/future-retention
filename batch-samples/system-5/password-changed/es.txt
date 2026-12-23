@@ -1,0 +1,11 @@
+Asunto: Tu contraseña ha cambiado
+
+{{Contraseña cambiada}}
+
+{{Estimado trader:}}
+
+{{La contraseña de tu cuenta se ha cambiado correctamente.}}
+
+{{Si no has sido tú, ponte en contacto con nuestro equipo de soporte de inmediato.}}
+
+{{Contactar soporte}}

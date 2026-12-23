@@ -1,0 +1,11 @@
+Asunto: Tu retiro se ha completado
+
+{{Retiro completado}}
+
+{{Estimado trader:}}
+
+{{Tu solicitud de retiro ha sido procesada.}}
+
+{{Según tu método de pago, los fondos pueden tardar hasta 3 días hábiles en llegar.}}
+
+{{Ver detalles}}

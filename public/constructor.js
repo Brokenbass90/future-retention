@@ -3686,6 +3686,7 @@ function wireIframeInteractions() {
   doc.addEventListener("dragend", onIframeBlockDragEnd, true);
   doc.addEventListener("dragover", onIframeDragOver);
   doc.addEventListener("drop", onIframeDrop);
+  wireFolderDrop(doc);
   doc.addEventListener("dragleave", onIframeDragLeave);
   doc.addEventListener("keydown", onCanvasClipboardHotkey);
   doc.addEventListener("keydown", onCanvasDeleteHotkey);
@@ -5056,6 +5057,88 @@ function mountConstructorLocales() {
       renderCanvas(); renderInspector(); scheduleLivePreview(0);
       return changes.length;
     },
+    // Пакет: namespace, к которому уже привязаны тексты мастера (самый частый на холсте).
+    boundNamespace: () => {
+      const seen = new Map();
+      for (const item of canvasTextSlots()) {
+        for (const m of String(item.value || "").matchAll(/\$\{\{\s*([A-Za-z0-9_-]+)\.block_\d+\s*\}\}\$/g)) seen.set(m[1], (seen.get(m[1]) || 0) + 1);
+      }
+      return [...seen.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+    },
+    // Пакет: привязать тексты мастера по порядку (block_00 → первый текст письма…).
+    // Только когда число текстов совпало с числом блоков — иначе гадать нельзя.
+    bindInOrder: (ns, count) => {
+      const candidates = canvasTextSlots().filter((item) => item.group === "content"
+        && ["text", "richtext"].includes(item.kind) && /\p{L}/u.test(String(item.value || "").replace(/<[^>]+>/g, " ")));
+      if (!count || candidates.length !== count) return { bound: 0, candidates: candidates.length };
+      pushCanvasUndo();
+      candidates.forEach((item, i) => {
+        item.entry.slots = item.entry.slots || {};
+        item.entry.slots[item.slot.id] = "${{ " + ns + ".block_" + String(i).padStart(2, "0") + " }}$";
+        markEntrySlotExplicit(item.entry, item.slot.id);
+      });
+      renderCanvas(); renderInspector(); scheduleLivePreview(0);
+      return { bound: candidates.length, candidates: candidates.length };
+    },
+    // Пакет: открыто другое письмо — имя письма (для «→ UCC», ZIP и сохранения) берём его.
+    onBatchSwitch: (item) => {
+      const input = $("mailName");
+      if (input && item?.slug) input.value = item.slug;
+      syncSubjectInput();
+    },
+  });
+  wireFolderDrop(document);
+}
+
+/**
+ * Папки локалей перетаскиванием прямо на конструктор: одна папка — набор локалей
+ * письма (как «📁 Загрузить папку»), папка с папками — пакет писем на мастере.
+ * Без этого браузер открывал брошенную папку как file:// во вкладке.
+ */
+function hasDraggedFiles(event) {
+  return [...(event.dataTransfer?.types || [])].includes("Files");
+}
+async function readDroppedEntries(dataTransfer) {
+  const out = [];
+  async function walk(entry, prefix) {
+    if (entry.isFile) {
+      if (!/\.(txt|json)$/i.test(entry.name) || entry.name.startsWith(".")) return;
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
+      out.push({ path: prefix + entry.name, name: entry.name, text: await file.text() });
+    } else if (entry.isDirectory) {
+      const reader = entry.createReader();
+      let chunk;
+      do {
+        chunk = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        for (const child of chunk) await walk(child, `${prefix}${entry.name}/`);
+      } while (chunk.length);
+    }
+  }
+  const entries = [...(dataTransfer?.items || [])].map((item) => item.webkitGetAsEntry?.()).filter(Boolean);
+  if (entries.length) for (const entry of entries) await walk(entry, "");
+  else for (const file of [...(dataTransfer?.files || [])]) if (/\.(txt|json)$/i.test(file.name)) out.push({ path: file.name, name: file.name, text: await file.text() });
+  return out;
+}
+function wireFolderDrop(doc) {
+  if (!doc || doc.__retkitFolderDrop) return;
+  doc.__retkitFolderDrop = true;
+  doc.addEventListener("dragover", (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  });
+  doc.addEventListener("drop", async (event) => {
+    if (!hasDraggedFiles(event)) return;
+    event.preventDefault();
+    const api = window.RetKitConstructorLocales;
+    if (!api?.importDropped) return;
+    flashCanvasHint("Читаю папки…", 2000);
+    try {
+      const list = await readDroppedEntries(event.dataTransfer);
+      await api.importDropped(list);
+    } catch (error) {
+      flashCanvasHint(`Не прочитал папки: ${error.message}`, 6000);
+    }
   });
 }
 

@@ -44,7 +44,32 @@
       if (data) root.localStorage?.setItem(STORE_KEY, JSON.stringify(data));
       else root.localStorage?.removeItem(STORE_KEY);
     } catch {}
+    // Пакет: правки локалей (✎, тема) остаются у того письма, которое сейчас открыто.
+    if (batch && data && batch.items[batch.current]) { batch.items[batch.current].data = JSON.parse(JSON.stringify(data)); saveBatch(); }
   }
+
+  // ─── Пакет писем на одном мастере ─────────────────────────────────────────
+  // На холсте — мастер-шаблон, его тексты привязаны к ${{ ns.block_NN }}$. Перетащили
+  // папку с папками писем (<письмо>/<локаль>.txt) — каждое письмо становится вкладкой
+  // со своим набором локалей под тем же ns. Переключили вкладку — превью, ZIP и
+  // «→ UCC» работают с этим письмом. Хранится в этом браузере, как и локали.
+  const BATCH_KEY = 'retkit-constructor-batch-v1';
+  let batch = loadBatch(); // { ns, master, items: [{ title, slug, data, problems[] }], current }
+  function loadBatch() {
+    try {
+      const b = JSON.parse(root.localStorage?.getItem(BATCH_KEY) || 'null');
+      if (b && Array.isArray(b.items) && b.items.length) return b;
+    } catch {}
+    return null;
+  }
+  function saveBatch() {
+    try {
+      if (batch) root.localStorage?.setItem(BATCH_KEY, JSON.stringify(batch));
+      else root.localStorage?.removeItem(BATCH_KEY);
+    } catch {}
+  }
+  const slugOf = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mail';
+  const clone = (v) => JSON.parse(JSON.stringify(v));
 
   const pad = (n) => String(n).padStart(2, '0');
   const token = (name, i) => '${{ ' + name + '.block_' + pad(i) + ' }}$';
@@ -155,6 +180,159 @@
     host?.toast?.(`Локали «${name}»: ${codes.length}${rejected.length ? `, отвергнуто ${rejected.length}` : ''}. Клик по имени набора — block_00 в буфер; наведите на текст в письме и ⌘V.`);
     host?.onChange?.();
     host?.onImported?.(data);
+  }
+
+  /** Тексты одной папки письма ([{ name, text }]) → локали, темы, прехедер. */
+  function buildSet(entries) {
+    const locales = {}; const subjects = {}; const preheaders = {}; const rejected = [];
+    for (const file of entries) {
+      const text = String(file.text || '');
+      if (/\.txt$/i.test(file.name) && root.LocaleValidator) {
+        const v = root.LocaleValidator.validate(text, file.name);
+        if (!v.ok) { rejected.push(`${file.name}: ${v.reason}`); continue; }
+      }
+      try {
+        const blocks = parseLocale(text, file.name);
+        if (!blocks.length) { rejected.push(`${file.name}: нет блоков {{ }}`); continue; }
+        const code = localeCodeOf(file.name);
+        locales[code] = blocks;
+        if (/\.txt$/i.test(file.name)) {
+          subjects[code] = subjectFromTxt(text);
+          const pre = preheaderIndexFromTxt(text);
+          if (pre >= 0) preheaders[code] = pre;
+        } else {
+          try { const j = JSON.parse(text); if (j && typeof j.subject === 'string') subjects[code] = j.subject; } catch {}
+        }
+      } catch (error) { rejected.push(`${file.name}: ${error.message}`); }
+    }
+    const codes = Object.keys(locales);
+    const ref = codes.includes('en') ? 'en' : codes.find((c) => /^en/.test(c)) || codes[0];
+    const order = ref ? [ref, ...codes.filter((c) => c !== ref).sort()] : [];
+    return { locales, subjects, preheaderBlock: preheaders[ref] ?? Object.values(preheaders)[0] ?? null, ref, order, rejected };
+  }
+
+  /** Тексты мастера ещё не привязаны — привязать по порядку (block_00 → первый текст…). */
+  function ensureBound() {
+    if (!data) return '';
+    const stats = host?.stats?.() || { bound: 0 };
+    if (stats.bound) return '';
+    const count = (data.locales[data.ref] || []).length;
+    const r = host?.bindInOrder?.(data.name, count);
+    if (!r) return '';
+    if (r.bound) return ` Тексты мастера привязаны по порядку: ${r.bound}.`;
+    return ` ⚠ На холсте текстов ${r.candidates}, в письмах блоков ${count} — привяжите тексты вручную (🌐 в свойствах блока) или попросите агента.`;
+  }
+
+  /**
+   * Перетащили файлы/папки на конструктор: [{ path, name, text }].
+   * Одна папка — обычный набор локалей (как 📁). Папка с папками — пакет писем.
+   */
+  async function importDropped(list) {
+    const files = (list || []).filter((f) => /\.(txt|json)$/i.test(f.name) && !/^\./.test(f.name));
+    if (!files.length) { host?.toast?.('В перетащенном нет .txt / .json локалей'); return; }
+    const groups = new Map();
+    for (const f of files) {
+      const parts = String(f.path || f.name).split('/').filter(Boolean);
+      const folder = parts.length >= 2 ? parts[parts.length - 2] : 'mail-locales';
+      if (!groups.has(folder)) groups.set(folder, []);
+      groups.get(folder).push(f);
+    }
+    const ns = host?.boundNamespace?.() || '';
+    if (groups.size === 1) {
+      const [title, entries] = [...groups][0];
+      const set = buildSet(entries);
+      if (!set.order.length) { host?.toast?.(`Локали не загружены. ${set.rejected.join('; ')}`); return; }
+      batch = null; saveBatch();
+      data = { name: ns || safeName(title), ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock };
+      active = 'original';
+      save(); relint(); render();
+      const bound = ensureBound();
+      host?.toast?.(`Локали «${title}»: ${set.order.length}.${bound}`);
+      host?.onChange?.(); host?.onImported?.(data);
+      return;
+    }
+    const name = ns || 'batch';
+    const items = [];
+    const skipped = [];
+    for (const [title, entries] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const set = buildSet(entries);
+      if (!set.order.length) { skipped.push(title); continue; }
+      const refCount = set.locales[set.ref].length;
+      const problems = [...set.rejected];
+      for (const code of set.order) if (set.locales[code].length !== refCount) problems.push(`${code}: блоков ${set.locales[code].length}, в ${set.ref} — ${refCount}`);
+      for (const code of set.order) if (!set.subjects[code]) problems.push(`${code}: нет темы (Subject: …)`);
+      items.push({ title, slug: slugOf(title), problems,
+        data: { name, ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock } });
+    }
+    if (!items.length) { host?.toast?.('Ни в одной папке нет локалей'); return; }
+    const counts = new Set(items.map((it) => it.data.locales[it.data.ref].length));
+    if (counts.size > 1) for (const it of items) it.problems.push(`блоков ${it.data.locales[it.data.ref].length} — у писем пакета разное число блоков`);
+    batch = { ns: name, master: host?.mailName?.() || '', items, current: 0 };
+    data = clone(items[0].data);
+    active = data.ref;
+    save(); saveBatch(); relint(); render();
+    const bound = ensureBound();
+    host?.onBatchSwitch?.(items[0]);
+    host?.onChange?.();
+    const bad = items.filter((it) => it.problems.length).length;
+    host?.toast?.(`📦 Пакет: писем ${items.length}, локалей ${new Set(items.flatMap((it) => it.data.order)).size}.${bound}${bad ? ` С замечаниями: ${bad} (наведите на вкладку).` : ''}${skipped.length ? ` Без локалей: ${skipped.join(', ')}.` : ''}`);
+  }
+
+  function switchItem(i) {
+    if (!batch || !batch.items[i] || i === batch.current) return;
+    if (data) batch.items[batch.current].data = clone(data);
+    batch.current = i;
+    data = clone(batch.items[i].data);
+    if (active !== 'original' && !data.order.includes(active)) active = data.ref;
+    save(); saveBatch(); relint(); render();
+    host?.onBatchSwitch?.(batch.items[i]);
+    host?.onChange?.();
+  }
+
+  function closeBatch() {
+    if (!batch) return;
+    const master = batch.master;
+    batch = null; saveBatch();
+    if (master) host?.onBatchSwitch?.({ slug: master, master: true });
+    render();
+  }
+
+  /** ZIP всего пакета: <письмо>/<локаль>/index.html + subjects.csv. */
+  async function exportBatchZip() {
+    if (!batch || !host?.buildHtml) return;
+    const bar = document.getElementById('cLocalesBar');
+    const button = bar?.querySelector('[data-act="batch-zip"]');
+    const keep = batch.current;
+    if (data) batch.items[keep].data = clone(data);
+    const csv = [['mail', 'locale', 'subject']];
+    try {
+      const JSZip = await loadJsZip();
+      const zip = new JSZip();
+      const total = batch.items.reduce((n, it) => n + it.data.order.length, 0);
+      let done = 0;
+      for (const item of batch.items) {
+        data = clone(item.data);
+        for (const code of item.data.order) {
+          done += 1;
+          if (button) button.textContent = `⬇ ${done}/${total}`;
+          const html = await host.buildHtml(code);
+          zip.file(`${item.slug}/${code}/index.html`, host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
+          csv.push([item.slug, code, item.data.subjects?.[code] || '']);
+        }
+      }
+      zip.file('subjects.csv', '\ufeff' + csv.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
+      const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement('a'), { href: url, download: `${safeName(batch.master || 'batch')}-pack.zip` }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      host?.toast?.(`ZIP пакета: писем ${batch.items.length}, файлов ${total}`);
+    } catch (error) {
+      host?.toast?.(`ZIP пакета не собран: ${error.message}`);
+    } finally {
+      data = clone(batch.items[keep].data);
+      if (button) button.textContent = '⬇ ZIP пакета';
+      relint(); render();
+    }
   }
 
   // ─── Проверка и подстановка ───────────────────────────────────────────────
@@ -329,6 +507,26 @@
         <div class="c-loc-tabs">${tabs}</div>
         <span class="c-loc-stat${stats.plain ? ' warn' : ''}" title="Тексты письма, привязанные к локалям">🔗 ${stats.bound}${stats.plain ? ` · без локали ${stats.plain}` : ''}</span>`;
     }
+    if (batch) {
+      const tabs = batch.items.map((it, i) => {
+        const tip = it.problems.length ? it.problems.join('\n') : `${it.title}: ${it.data.order.join(', ')}`;
+        const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : '';
+        return `<button type="button" class="c-loc-tab${i === batch.current ? ' active' : ''}" data-batch="${i}" title="${esc(tip)}">${esc(it.title)}${dot}</button>`;
+      }).join('');
+      const row = document.createElement('div');
+      row.className = 'c-batch-row';
+      row.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px';
+      row.innerHTML = `<b style="font-size:12px;white-space:nowrap">📦 Пакет · ${batch.items.length}</b><div class="c-loc-tabs" style="flex-wrap:wrap">${tabs}</div>
+        <button type="button" class="c-loc-btn" data-act="batch-zip" title="Все письма пакета на всех локалях + subjects.csv">⬇ ZIP пакета</button>
+        <button type="button" class="c-loc-btn" data-act="batch-close" title="Закрыть пакет (мастер на холсте остаётся)">✕</button>`;
+      bar.style.flexWrap = 'wrap';
+      bar.prepend(row);
+      row.querySelectorAll('[data-batch]').forEach((el) => el.addEventListener('click', () => switchItem(Number(el.dataset.batch))));
+      row.querySelector('[data-act="batch-zip"]')?.addEventListener('click', () => exportBatchZip());
+      row.querySelector('[data-act="batch-close"]')?.addEventListener('click', () => {
+        if (confirm('Закрыть пакет? Мастер на холсте и тексты открытого письма останутся.')) closeBatch();
+      });
+    }
     bar.querySelectorAll('[data-loc]').forEach((el) => el.addEventListener('click', (event) => {
       const edit = event.target.closest('[data-edit]');
       if (edit) { event.stopPropagation(); openEditor(edit.dataset.edit); return; }
@@ -362,7 +560,7 @@
     bar.querySelector('[data-act="copy-first"]')?.addEventListener('click', (event) => { event.stopPropagation(); copyPlaceholder(0); });
     bar.querySelector('[data-act="close"]')?.addEventListener('click', () => {
       if (!confirm('Убрать локали из конструктора? Плейсхолдеры в тексте блоков останутся.')) return;
-      data = null; active = 'original'; lint = null; save(); render(); host?.onChange?.();
+      data = null; active = 'original'; lint = null; save(); closeBatch(); render(); host?.onChange?.();
     });
   }
 
@@ -790,12 +988,13 @@
   }
 
   root.RetKitConstructorLocales = {
-    mount, render, importFiles, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
+    mount, render, importFiles, importDropped, switchItem, closeBatch, exportBatchZip, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
     markTokens, tokenIndex, setLocaleString, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },
     get data() { return data ? JSON.parse(JSON.stringify(data)) : null; },
     get lint() { return lint; },
+    get batch() { return batch ? { ns: batch.ns, master: batch.master, current: batch.current, items: batch.items.map((it) => ({ title: it.title, slug: it.slug, locales: it.data.order, problems: it.problems })) } : null; },
     _parseLocale: parseLocale, _localeCodeOf: localeCodeOf,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

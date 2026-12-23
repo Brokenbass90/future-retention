@@ -1,0 +1,11 @@
+Assunto: Recebemos seu depósito
+
+{{Depósito recebido}}
+
+{{Caro trader,}}
+
+{{Recebemos seu depósito e o creditamos em sua conta.}}
+
+{{Você pode conferir os detalhes no seu histórico de transações.}}
+
+{{Ver histórico}}

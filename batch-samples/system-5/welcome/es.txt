@@ -1,0 +1,11 @@
+Asunto: Bienvenido a IQ Broker
+
+{{Bienvenido a bordo}}
+
+{{Estimado trader:}}
+
+{{Tu cuenta está lista. Puedes explorar la plataforma y practicar con una cuenta demo gratuita.}}
+
+{{Cuando te sientas seguro, realiza tu primer depósito y empieza a operar.}}
+
+{{Abrir plataforma}}

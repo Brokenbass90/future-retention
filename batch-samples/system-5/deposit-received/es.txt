@@ -1,0 +1,11 @@
+Asunto: Hemos recibido tu depósito
+
+{{Depósito recibido}}
+
+{{Estimado trader:}}
+
+{{Hemos recibido tu depósito y lo hemos abonado en tu cuenta.}}
+
+{{Puedes consultar los detalles en tu historial de transacciones.}}
+
+{{Ver historial}}

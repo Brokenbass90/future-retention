@@ -1,0 +1,11 @@
+Subject: Your password was changed
+
+{{Password changed}}
+
+{{Dear Trader,}}
+
+{{The password for your account was changed successfully.}}
+
+{{If you did not make this change, please contact our support team right away.}}
+
+{{Contact support}}

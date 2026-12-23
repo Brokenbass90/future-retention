@@ -1,0 +1,11 @@
+Assunto: Seu saque foi concluído
+
+{{Saque concluído}}
+
+{{Caro trader,}}
+
+{{Sua solicitação de saque foi processada.}}
+
+{{Dependendo do método de pagamento, os fundos podem levar até 3 dias úteis para chegar.}}
+
+{{Ver detalhes}}
