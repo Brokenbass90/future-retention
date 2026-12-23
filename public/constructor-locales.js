@@ -345,6 +345,100 @@
     save(); saveBatch(); relint(); render(); host?.onChange?.();
   }
 
+  /** Холст письма пакета (открытое — живой холст). */
+  function itemCanvas(i) {
+    if (!batch?.items[i]) return null;
+    return i === batch.current && host?.getCanvas ? host.getCanvas() : batch.items[i].canvas;
+  }
+  /** Тексты письма, которые не встали ни в один блок (номера блоков эталона). */
+  function unplaced(i) {
+    const it = batch?.items[i];
+    const canvas = itemCanvas(i);
+    if (!it || !canvas || !root.RetKitBatchLayout) return [];
+    return root.RetKitBatchLayout.unplacedOf(canvas, it.data.name, (it.data.locales[it.data.ref] || []).length);
+  }
+
+  /**
+   * 🧪 Проверка пакета: каждое письмо собирается на каждой локали и проверяется
+   * целиком — локали (язык, пропуски, перевод, переменные), текст (длины, числа,
+   * комплаенс), темы, собранный HTML (теги, несобранные плейсхолдеры, вес для
+   * Gmail, картинки, ссылки и трекинг, RTL) и тексты, не вставшие в письмо.
+   * Итог — у каждого письма: ✓ / 🟡 / 🔴 и строки «что не так».
+   */
+  async function qaBatch(onProgress = () => {}) {
+    if (!batch || !host?.buildHtml) return null;
+    const LL = root.RetKitLocaleLint; const TQ = root.RetKitTextQuality; const BL = root.RetKitBatchLayout;
+    const keep = batch.current;
+    if (data) batch.items[keep].data = clone(data);
+    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
+    const total = batch.items.reduce((n, it) => n + it.data.order.length, 0);
+    let done = 0;
+    try {
+      for (let i = 0; i < batch.items.length; i += 1) {
+        const it = batch.items[i];
+        const lines = [];
+        const add = (level, where, message) => lines.push({ level, where, message });
+        const loc = it.data.locales;
+        const ref = it.data.ref;
+        if (LL && Object.keys(loc).length > 1) {
+          const r = LL.lint({ locales: loc, refCode: ref });
+          for (const x of r.issues || []) add(x.severity === 'error' ? 'error' : 'warn', x.locale, `${x.block != null ? `блок ${x.block + 1}: ` : ''}${x.code}${x.message ? ` — ${x.message}` : ''}`);
+        }
+        if (TQ) {
+          const r = TQ.checkLocales({ locales: loc, refCode: ref });
+          for (const [code, rows] of Object.entries(r.locales)) for (const row of rows) for (const x of row.issues) add(x.level, code, `блок ${row.block}: ${x.message}`);
+          for (const code of it.data.order) for (const x of TQ.check(it.data.subjects?.[code] || '', { role: 'subject', locale: code })) add(x.level, code, `тема: ${x.message}`);
+        }
+        // Холст именно этого письма (во время проверки на экране по очереди холсты всех писем).
+        const miss = it.canvas && BL ? BL.unplacedOf(it.canvas, it.data.name, (loc[ref] || []).length) : [];
+        if (miss.length) add('error', 'письмо', `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')} «${String(loc[ref][n] || '').slice(0, 40)}»`).join(', ')}`);
+        // Замечания раскладки «нет места для…» устарели, если все тексты уже стоят.
+        for (const n of it.notes || []) if (miss.length || !/нет места/.test(n)) add('warn', 'письмо', n);
+        // Сборка каждой локали и проверка готового HTML.
+        data = clone(it.data);
+        if (it.canvas && host?.setCanvas && i !== keep) host.setCanvas(it.canvas, { quiet: true });
+        else if (i === keep && batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas, { quiet: true });
+        for (const code of it.data.order) {
+          done += 1; onProgress(done, total, it.title, code);
+          try {
+            let html = await host.buildHtml(code);
+            if (host.applyRtl) html = host.applyRtl(html, code);
+            for (const x of BL ? BL.htmlIssues(html, { locale: code, slug: it.slug }) : []) add(x.level, code, x.message);
+          } catch (error) {
+            add('error', code, `не собралось: ${error.message}`);
+          }
+        }
+        const errors = lines.filter((l) => l.level === 'error').length;
+        it.qa = { at: Date.now(), errors, warnings: lines.length - errors, lines: lines.slice(0, 80) };
+      }
+    } finally {
+      data = clone(batch.items[keep].data);
+      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
+      saveBatch(); relint(); render(); host?.onChange?.();
+    }
+    return batch.items.map((it) => ({ slug: it.slug, title: it.title, ...it.qa }));
+  }
+
+  function showQa() {
+    if (!batch || typeof document === 'undefined') return;
+    document.getElementById('cBatchQa')?.remove();
+    const box = document.createElement('div');
+    box.id = 'cBatchQa';
+    box.style.cssText = 'position:fixed;right:24px;top:90px;z-index:9999;width:min(620px,94vw);max-height:76vh;overflow:auto;background:#0f1722;color:#e6edf7;border:1px solid #334155;border-radius:12px;box-shadow:0 18px 40px rgba(0,0,0,.5);font:12.5px/1.45 Inter,system-ui,sans-serif;padding:14px 16px';
+    const rows = batch.items.map((it, i) => {
+      const q = it.qa;
+      const mark = !q ? '…' : q.errors ? '🔴' : q.warnings ? '🟡' : '✓';
+      const lines = (q?.lines || []).map((l) => `<div style="margin-left:18px;color:${l.level === 'error' ? '#fca5a5' : '#fcd34d'}">${l.level === 'error' ? '🔴' : '🟡'} <b>${esc(String(l.where).toUpperCase())}</b> ${esc(l.message)}</div>`).join('');
+      return `<div style="margin:8px 0"><a href="#" data-open="${i}" style="color:#e6edf7;font-weight:700;text-decoration:none">${mark} ${esc(it.title)}</a>${q ? ` <span style="color:#8b97ab">🔴${q.errors} 🟡${q.warnings}</span>` : ''}${lines}</div>`;
+    }).join('');
+    const bad = batch.items.filter((it) => it.qa?.errors).length;
+    box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">🧪 Проверка пакета</b><span style="color:#8b97ab">${bad ? `с ошибками: ${bad} из ${batch.items.length}` : 'ошибок нет'}</span><button type="button" data-x style="margin-left:auto;background:none;border:0;color:#8b97ab;font-size:18px;cursor:pointer">×</button></div>
+      <div style="color:#8b97ab;margin-bottom:6px">Клик по письму — открыть его. 🔴 — исправить до выгрузки, 🟡 — посмотреть.</div>${rows}`;
+    document.body.appendChild(box);
+    box.querySelector('[data-x]').addEventListener('click', () => box.remove());
+    box.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchItem(Number(a.dataset.open)); }));
+  }
+
   /**
    * Сводка пакета для агента: по каждому письму — локали, роли текстов, замечания
    * раскладки, проверка локалей (язык, пропуски) и текста (длины, числа, комплаенс).
@@ -372,6 +466,8 @@
           textCheck: tq && TQ ? TQ.format(tq, { detail: 'all', limit: 12 }) : '',
           subjectCheck: subj && TQ ? TQ.format(subj, { detail: 'all', limit: 6 }) : '',
           links: { total: links.length, problems: links.filter((l) => l.issues.length).map((l) => `uid ${l.uid} ${l.blockId}.${l.slot}: ${l.issues.join('; ')} — ${l.url}`) },
+          unplaced: unplaced(i).map((n) => `block_${String(n).padStart(2, '0')}: ${String(it.data.locales[it.data.ref][n] || '').slice(0, 120)}`),
+          qa: it.qa ? { errors: it.qa.errors, warnings: it.qa.warnings, lines: it.qa.lines.map((l) => `${l.level === 'error' ? '🔴' : '🟡'} ${l.where}: ${l.message}`) } : 'не запускалась — retkit_batch_tabs с qa=true или кнопка 🧪',
         };
       }),
     };
@@ -592,7 +688,11 @@
     }
     if (batch) {
       const tabs = batch.items.map((it, i) => {
-        const notes = it.notes || [];
+        const miss = unplaced(i);
+        const notes = (it.notes || []).filter((n) => miss.length || !/нет места/.test(n));
+        if (miss.length) it.problems = [...(it.problems || []).filter((p) => !/^не встали/.test(p)), `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')}`).join(', ')}`];
+        else it.problems = (it.problems || []).filter((p) => !/^не встали/.test(p));
+        if (it.qa) { if (it.qa.errors) it.problems = [...it.problems.filter((p) => !/^проверка:/.test(p)), `проверка: 🔴${it.qa.errors} 🟡${it.qa.warnings}`]; }
         const roles = it.roles ? `\nТексты: ${it.roles.map((r, n) => `${String(n).padStart(2, '0')} ${r}`).join(' · ')}` : '';
         const tip = [...it.problems, ...notes].join('\n') || `${it.title}: ${it.data.order.join(', ')}${roles}`;
         const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : notes.length ? '<i class="c-loc-dot warn"></i>' : '';
@@ -603,8 +703,7 @@
       row.className = 'c-batch-row';
       row.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px';
       row.innerHTML = `<b style="font-size:12px;white-space:nowrap">📦 Пакет · ${batch.items.length}</b><div class="c-loc-tabs" style="flex-wrap:wrap">${tabs}</div>
-        <button type="button" class="c-loc-btn" data-act="batch-code" title="Все письма пакета — в «Код»: там каждое письмо со своими локалями, переключение, ZIP">→ Пакет в «Код»</button>
-        <button type="button" class="c-loc-btn" data-act="batch-zip" title="Все письма пакета на всех локалях + subjects.csv">⬇ ZIP пакета</button>
+        <button type="button" class="c-loc-btn" data-act="batch-qa" title="Собрать каждое письмо на каждой локали и проверить всё: локали, текст, темы, HTML, ссылки, тексты, не вставшие в письмо">🧪 Проверить пакет</button>
         <button type="button" class="c-loc-btn" data-act="batch-close" title="Удалить пакет: все письма и их локали. Мастер останется на холсте">🗑 Удалить пакет</button>`;
       bar.style.flexWrap = 'wrap';
       bar.prepend(row);
@@ -618,8 +717,33 @@
         }
         switchItem(Number(el.dataset.batch));
       }));
-      row.querySelector('[data-act="batch-zip"]')?.addEventListener('click', () => exportBatchZip());
-      row.querySelector('[data-act="batch-code"]')?.addEventListener('click', () => host?.batchToCode?.());
+      row.querySelector('[data-act="batch-qa"]')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget; const label = b.textContent;
+        b.disabled = true;
+        try { await qaBatch((n, total) => { b.textContent = `🧪 ${n}/${total}`; }); } finally { b.disabled = false; b.textContent = label; }
+        showQa();
+      });
+      // Тексты открытого письма, не вставшие ни в один блок: тянуть на текст в превью или «＋ абзацем».
+      const miss = unplaced(batch.current);
+      if (miss.length) {
+        const it = batch.items[batch.current];
+        const strip = document.createElement('div');
+        strip.className = 'c-batch-unplaced';
+        strip.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px;padding:6px 8px;border:1px dashed #b45309;border-radius:8px;background:rgba(180,83,9,.08)';
+        strip.innerHTML = `<b style="font-size:12px;color:#fbbf24;white-space:nowrap">⚠ Не встали в письмо:</b>` + miss.map((n) => {
+          const text = String(it.data.locales[it.data.ref][n] || '');
+          return `<span class="c-loc-btn" draggable="true" data-token="${esc(token(it.data.name, n))}" title="Перетащите на текст в превью — встанет туда во всех локалях. Или ⌘C/⌘V на наведённый текст." style="cursor:grab;max-width:280px;overflow:hidden;text-overflow:ellipsis">block_${String(n).padStart(2, '0')} «${esc(short(text, 40))}»</span><button type="button" class="c-loc-btn" data-add="${n}" title="Добавить отдельным абзацем перед кнопкой">＋ абзацем</button>`;
+        }).join('');
+        row.after(strip);
+        strip.querySelectorAll('[data-token]').forEach((el) => el.addEventListener('dragstart', (ev) => {
+          ev.dataTransfer.setData('application/x-retkit-token', el.dataset.token);
+          ev.dataTransfer.setData('text/plain', el.dataset.token);
+          ev.dataTransfer.effectAllowed = 'copy';
+        }));
+        strip.querySelectorAll('[data-add]').forEach((el) => el.addEventListener('click', () => {
+          if (host?.addTextBlock?.(token(it.data.name, Number(el.dataset.add)))) { render(); host?.onChange?.(); }
+        }));
+      }
       row.querySelector('[data-act="batch-close"]')?.addEventListener('click', () => {
         if (confirm(`Удалить пакет: ${batch.items.length} писем и все их локали? Мастер останется на холсте.`)) deleteBatch();
       });
@@ -1085,7 +1209,7 @@
   }
 
   root.RetKitConstructorLocales = {
-    mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
+    mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
     markTokens, tokenIndex, setLocaleString, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },

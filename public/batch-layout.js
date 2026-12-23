@@ -253,5 +253,72 @@
     return out;
   }
 
-  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot, retrackValue, retrackLinks, linksOf };
+  /** Тексты письма, которых нет на холсте: номера блоков эталона без плейсхолдера ns. */
+  function unplacedOf(canvas, ns, count) {
+    const used = new Set();
+    const re = new RegExp('\\$\\{\\{\\s*' + String(ns).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.block_(\\d+)\\s*\\}\\}\\$', 'g');
+    for (const entry of canvas || []) for (const v of Object.values(entry?.slots || {})) for (const m of String(v ?? '').matchAll(re)) used.add(Number(m[1]));
+    const out = [];
+    for (let i = 0; i < count; i += 1) if (!used.has(i)) out.push(i);
+    return out;
+  }
+
+  const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+  /**
+   * Проверка собранного HTML одной локали: то, что ломает письмо в почтовике.
+   * → [{ level: 'error'|'warn', message }]
+   */
+  function htmlIssues(html, { locale = '', slug = '' } = {}) {
+    const src = String(html || '');
+    const out = [];
+    const add = (level, message) => out.push({ level, message });
+    if (!src.trim()) { add('error', 'пустой HTML'); return out; }
+    const leftover = src.match(/\$\{\{[^}]*\}\}\$/g) || [];
+    if (leftover.length) add('error', `несобранные плейсхолдеры: ${[...new Set(leftover)].slice(0, 3).join(', ')}`);
+    const o = (src.match(/\{\{/g) || []).length; const c = (src.match(/\}\}/g) || []).length;
+    if (o !== c) add('error', `{{ ${o} против }} ${c} — сломана переменная`);
+    if (/\{\{\s*\}\}|\bundefined\b|\[object Object\]|>\s*null\s*</.test(src)) add('error', 'в тексте undefined / null / пустая {{ }}');
+    // Баланс тегов (комментарии, doctype, conditional comments Outlook — мимо).
+    const work = src.replace(/<!--[\s\S]*?-->/g, '').replace(/<!doctype[^>]*>/gi, '').replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '');
+    const stack = [];
+    let bad = 0;
+    for (const m of work.matchAll(/<(\/?)([a-zA-Z][\w:-]*)\b([^>]*)>/g)) {
+      const tag = m[2].toLowerCase();
+      if (VOID.has(tag) || /\/\s*$/.test(m[3])) continue;
+      if (!m[1]) { stack.push(tag); continue; }
+      const at = stack.lastIndexOf(tag);
+      if (at === -1) { bad += 1; continue; }
+      if (at !== stack.length - 1) bad += stack.length - 1 - at;
+      stack.length = at;
+    }
+    bad += stack.filter((t) => !['html', 'body', 'head', 'p', 'li', 'td', 'tr'].includes(t)).length;
+    if (bad) add('error', `разбалансированы теги: ${bad}`);
+    const kb = Math.round(new Blob([src]).size / 1024);
+    if (kb >= 102) add('error', `${kb} КБ — Gmail обрежет письмо (лимит ~102 КБ)`);
+    else if (kb >= 80) add('warn', `${kb} КБ — близко к обрезке Gmail`);
+    // Картинки.
+    for (const m of src.matchAll(/<img\b[^>]*>/gi)) {
+      const tag = m[0];
+      const srcAttr = (tag.match(/\ssrc=["']([^"']*)["']/i) || [])[1] || '';
+      if (!srcAttr) add('error', 'картинка без src');
+      else if (/^http:\/\//i.test(srcAttr)) add('warn', `картинка по http:// — ${srcAttr.slice(0, 60)}`);
+      else if (!/^(https:)?\/\/|^\{\{|^data:/i.test(srcAttr)) add('error', `картинка с локальным адресом — ${srcAttr.slice(0, 60)}`);
+    }
+    // Ссылки: трекинг этого письма, https, пустые у кнопок.
+    const s = slugTrack(slug);
+    for (const m of src.matchAll(/<a\b[^>]*\shref=["']([^"']*)["'][^>]*>/gi)) {
+      const url = m[1];
+      if (/^(mailto:|tel:|\{\{)/i.test(url)) continue;
+      if (/^http:\/\//i.test(url)) add('warn', `ссылка http:// — ${url.slice(0, 70)}`);
+      const aff = (url.match(/[?&](?:amp;)?afftrack=([^&"'\s#]*)/i) || [])[1];
+      const ret = (url.match(/[?&](?:amp;)?retrack=([^&"'\s#]*)/i) || [])[1];
+      if (s && aff != null && aff !== `mail_${s}`) add('error', `afftrack=${aff}, ждём mail_${s}`);
+      if (s && ret != null && ret !== s) add('error', `retrack=${ret}, ждём ${s}`);
+    }
+    // RTL для арабского/урду.
+    if (/^(ar|ur|fa|he)(_|$)/i.test(locale) && !/dir=["']rtl["']/i.test(src)) add('error', 'RTL-локаль без dir="rtl"');
+    return out;
+  }
+
+  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot, retrackValue, retrackLinks, linksOf, unplacedOf, htmlIssues };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -3687,6 +3687,7 @@ function wireIframeInteractions() {
   doc.addEventListener("dragover", onIframeDragOver);
   doc.addEventListener("drop", onIframeDrop);
   wireFolderDrop(doc);
+  wireTokenDrop(doc);
   doc.addEventListener("dragleave", onIframeDragLeave);
   doc.addEventListener("keydown", onCanvasClipboardHotkey);
   doc.addEventListener("keydown", onCanvasDeleteHotkey);
@@ -4951,10 +4952,12 @@ function mountTopbarMenus() {
       })),
     });
   });
-  $("exportZipBtn")?.addEventListener("click", () => {
+  $("exportZipBtn")?.addEventListener("click", async () => {
     const api = window.RetKitConstructorLocales;
     if (!api) return;
-    if (api.data) api.exportZip(); else api.exportSingleZip();
+    const scope = await chooseBatchScope("⬇ ZIP — все локали");
+    if (scope === "all") api.exportBatchZip();
+    else if (scope === "one") { if (api.data) api.exportZip(); else api.exportSingleZip(); }
   });
   // ⌘S / Ctrl+S — сохранить в базу.
   document.addEventListener("keydown", (e) => {
@@ -5096,6 +5099,20 @@ function mountConstructorLocales() {
     },
     // Пакет: открыто другое письмо — имя письма (для «→ UCC», ZIP и сохранения) берём его.
     batchToCode: () => transferBatchToCode(),
+    // Пакет: текст, не вставший в письмо, — отдельным абзацем (после последнего абзаца, иначе перед кнопкой).
+    addTextBlock: (token) => {
+      const def = blockById("sys-text");
+      const texts = state.canvas.filter((e) => e.blockId === "sys-text");
+      const anchor = texts[texts.length - 1] || state.canvas.find((e) => e.blockId === "sys-button");
+      if (!def || !anchor) { flashCanvasHint("Некуда добавить абзац: в письме нет блока текста или кнопки — перетащите текст на нужное место в превью", 5000); return false; }
+      pushCanvasUndo();
+      const entry = createEntry(def, { parentUid: anchor.parentUid, slotId: anchor.slotId, slots: { text: token }, explicitSlots: ["text"] });
+      const at = state.canvas.indexOf(anchor);
+      state.canvas.splice(anchor.blockId === "sys-text" ? at + 1 : at, 0, entry);
+      renderCanvas(); renderInspector(); scheduleLivePreview(0);
+      flashCanvasHint("Абзац добавлен во всех локалях — отменить: ⌘Z", 3000);
+      return true;
+    },
     onBatchSwitch: (item) => {
       const input = $("mailName");
       if (input && item?.slug) input.value = item.slug;
@@ -5134,6 +5151,72 @@ async function readDroppedEntries(dataTransfer) {
   else for (const file of [...(dataTransfer?.files || [])]) if (/\.(txt|json)$/i.test(file.name)) out.push({ path: file.name, name: file.name, text: await file.text() });
   return out;
 }
+/**
+ * Пакет: плашку «не встал в письмо» тянут на текст в превью — слот получает
+ * плейсхолдер этого текста, и он встаёт во всех локалях письма сразу.
+ */
+function wireTokenDrop(doc) {
+  if (!doc || doc.__retkitTokenDrop) return;
+  doc.__retkitTokenDrop = true;
+  const TYPE = "application/x-retkit-token";
+  let lit = null;
+  const unlight = () => { if (lit) { lit.style.outline = lit.__rkOutline || ""; lit = null; } };
+  doc.addEventListener("dragover", (event) => {
+    if (![...(event.dataTransfer?.types || [])].includes(TYPE)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    const el = textElementFrom(event.target);
+    if (el === lit) return;
+    unlight();
+    if (el && hoverSlotFor(el)) { lit = el; el.__rkOutline = el.style.outline; el.style.outline = "2px dashed #f59e0b"; }
+  });
+  doc.addEventListener("dragleave", (event) => { if (!event.relatedTarget) unlight(); });
+  doc.addEventListener("drop", (event) => {
+    const token = event.dataTransfer?.getData(TYPE);
+    if (!token) return;
+    event.preventDefault();
+    unlight();
+    const el = textElementFrom(event.target);
+    const hit = el ? hoverSlotFor(el) : null;
+    if (!hit) { flashCanvasHint("Здесь нет текста блока — бросьте плашку на текст письма или нажмите «＋ абзацем»", 4000); return; }
+    const entry = entryByUid(hit.uid);
+    if (!entry) return;
+    pushCanvasUndo();
+    entry.slots = entry.slots || {};
+    entry.slots[hit.slotId] = token;
+    markEntrySlotExplicit(entry, hit.slotId);
+    renderCanvas(); renderInspector(); scheduleLivePreview(0);
+    window.RetKitConstructorLocales?.render?.();
+    flashCanvasHint(`Текст встал в «${hit.label}» во всех локалях письма — отменить: ⌘Z`, 3500);
+  });
+}
+
+/** Пакет открыт: выгрузка — открытое письмо или весь пакет. */
+function chooseBatchScope(action) {
+  const batch = window.RetKitConstructorLocales?.batch;
+  if (!batch) return Promise.resolve("one");
+  return new Promise((resolve) => {
+    document.getElementById("batchScopeDlg")?.remove();
+    const box = document.createElement("div");
+    box.id = "batchScopeDlg";
+    box.style.cssText = "position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center";
+    const current = batch.items[batch.current];
+    const btn = "display:block;width:100%;margin-top:8px;padding:10px 12px;border-radius:9px;border:1px solid #334155;background:#152030;color:#e6edf7;font:600 13px Inter,system-ui,sans-serif;cursor:pointer;text-align:left";
+    box.innerHTML = `<div style="width:min(380px,92vw);background:#0f1722;color:#e6edf7;border:1px solid #334155;border-radius:12px;padding:16px;font:13px/1.45 Inter,system-ui,sans-serif">
+      <b style="font-size:14px">${action}</b><div style="color:#8b97ab;margin-top:2px">Открыт пакет из ${batch.items.length} писем.</div>
+      <button type="button" data-s="one" style="${btn}">Открытое письмо — «${String(current?.title || "").replace(/[<>&"]/g, "")}»</button>
+      <button type="button" data-s="all" style="${btn};border-color:#4f7cff">Весь пакет — ${batch.items.length} писем</button>
+      <button type="button" data-s="" style="${btn};background:transparent;color:#8b97ab">Отмена</button></div>`;
+    document.body.appendChild(box);
+    box.addEventListener("click", (event) => {
+      const b = event.target.closest("[data-s]");
+      if (!b && event.target !== box) return;
+      box.remove();
+      resolve(b ? b.dataset.s || null : null);
+    });
+  });
+}
+
 function wireFolderDrop(doc) {
   if (!doc || doc.__retkitFolderDrop) return;
   doc.__retkitFolderDrop = true;
@@ -5237,6 +5320,9 @@ async function agentRelayLoop() {
               await waitForLivePreview(15000);
               reply = { ok: true, result: { opened: items[i].slug, index: i, mailName: $("mailName")?.value?.trim() || "", blocks: state.canvas.length } };
             }
+          } else if (args.action === "qa") {
+            await api.qaBatch();
+            reply = { ok: true, result: api.batchReport() };
           } else reply = { ok: true, result: api.batchReport() };
         } else if (command.tool === "to_code") {
           if (!state.canvas.length) reply = { ok: false, error: "Холст пуст — переносить в код нечего." };
@@ -6248,7 +6334,11 @@ async function transferToCode() {
     }
   }
 }
-document.getElementById("toCodeBtn")?.addEventListener("click", transferToCode);
+document.getElementById("toCodeBtn")?.addEventListener("click", async () => {
+  const scope = await chooseBatchScope("→ Открыть в «Коде»");
+  if (scope === "all") transferBatchToCode();
+  else if (scope === "one") transferToCode();
+});
 
 /**
  * Весь пакет — в «Код». Каждое письмо пакета уходит своей рабочей копией (X_preview)

@@ -1439,12 +1439,15 @@ server.registerTool(
     description:
       "Пакет писем на мастере в конструкторе (человек перетащил папку с папками писем): по каждому письму — локали, " +
       "тексты эталона с ролями (title/greeting/text/button/highlight), темы, замечания раскладки, проверка локалей и текста. " +
-      "Открытое письмо помечено open. Дальше: retkit_batch_open → retkit_read_canvas / правки холста → retkit_see_email.",
-    inputSchema: {},
+      "Открытое письмо помечено open; unplaced — тексты, не вставшие в письмо (поставьте их в слот плейсхолдером или новым блоком). " +
+      "qa=true — сначала полная проверка (каждое письмо на каждой локали: локали, текст, темы, собранный HTML, ссылки, трекинг, RTL, вес), " +
+      "итог в поле qa каждого письма; ответ может прийти pending + job → retkit_job. " +
+      "Дальше: retkit_batch_open → retkit_read_canvas / правки холста → retkit_see_email.",
+    inputSchema: { qa: z.boolean().optional().describe("Запустить полную проверку пакета перед сводкой.") },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
-  async () => {
-    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "list" } });
+  async ({ qa } = {}) => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: qa ? "qa" : "list" } });
     if (data?.ok === false) throw new Error(data.error);
     return asText(data.result);
   }
