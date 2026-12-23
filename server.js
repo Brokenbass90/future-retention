@@ -148,6 +148,7 @@ import { registerWorkspaceRoutes } from "./src/routes/workspace-routes.js";
 import { registerMcpRoutes } from "./src/routes/mcp-routes.js";
 import { isMcpHttpRequest, handleMcpHttp } from "./src/routes/mcp-http.js";
 import { registerRelayRoutes } from "./src/routes/relay-routes.js";
+import { registerBatchMailRoutes } from "./src/routes/batch-mail-routes.js";
 import { registerInboxRoutes } from "./src/routes/inbox-routes.js";
 import { registerWorkingCopyRoutes } from "./src/working-copy.js";
 import { canvasSummaryFrom } from "./src/canvas-summary.js";
@@ -253,6 +254,13 @@ registerInboxRoutes(studioRouter, { sendJson, readRequestBody, isReadOnly: () =>
 // Версия студии для подписи у логотипа (public/app-version.js): Heroku или localhost.
 studioRouter.get("/api/version", (request, response) => { sendJson(response, 200, { ok: true, ...APP_VERSION }); });
 registerWorkingCopyRoutes(studioRouter, { repoRoot: __dirname, sendJson, readRequestBody });
+// Пакет однотипных писем по эталону (src/batch-mail.js). buildSubprocessEnv объявлен ниже — берём лениво.
+registerBatchMailRoutes(studioRouter, {
+  repoRoot: __dirname, sendJson, readRequestBody,
+  isReadOnly: () => Boolean(studioRuntimeFlags.readOnly),
+  nodeBinary: () => nodeBinary(),
+  buildEnv: () => buildSubprocessEnv,
+});
 registerAgentThreadRoutes(studioRouter, { repoRoot: __dirname, sendJson });
 registerSourceRoutes(studioRouter, { repoRoot: __dirname, sendJson });
 registerAgentRoutes(studioRouter, {

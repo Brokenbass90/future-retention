@@ -280,7 +280,7 @@ const SERVER_INSTRUCTIONS = [
   "Вкладка зависла или устарела после деплоя — retkit_studio_control (reload / reset).",
   "Любое письмо открывайте сами: retkit_open_mail (brand, mail, page constructor|code) — в открытой у человека вкладке, без его кликов.",
   "Состояние студии — retkit_studio_status (первым): что открыто, есть ли несохранённые правки, не нужна ли человеку F5 после деплоя.",
-  "Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
+  "Пакет однотипных писем (эталон + папки с текстами локалей): retkit_batch_plan → «да» человека → retkit_batch_build → retkit_batch_status; локалей не хватает — переведите сами и пришлите пакет заново. Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
   "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
@@ -1415,6 +1415,72 @@ server.registerTool(
     if (m) content.push({ type: "image", data: m[2], mimeType: m[1] });
     else if (/^https:/.test(preview)) content.push({ type: "text", text: `Картинка фрейма: ${preview}` });
     return { content };
+  }
+);
+
+/* ─── Пакет однотипных писем по эталону ───────────────────────────────────── */
+
+const batchInput = {
+  brand: z.string().describe("Бренд-папка эталона, например X_IQBroker."),
+  master: z.string().describe("Письмо-эталон (с плейсхолдерами ${{ ns.block_NN }}$ одного своего namespace), например s-confirm."),
+  locales: z.array(z.string()).describe("Фиксированный список локалей пакета: [en, es, pt, ar…]."),
+  items: z.array(z.object({
+    name: z.string().describe("Имя письма (папки)."),
+    locales: z.record(z.string(), z.object({ subject: z.string(), blocks: z.array(z.string()) })).describe("{ en: { subject, blocks[] }, es: … } — блоки в порядке эталона."),
+  })).optional().describe("Письма уже разобранными (так удобнее агенту)."),
+  files: z.array(z.object({ path: z.string(), text: z.string() })).optional().describe("Или файлы как есть: [{ path: 'Pack/Password reset/en.txt', text }] — «Subject: …» и блоки {{ … }}."),
+  overwrite: z.boolean().optional().describe("Пересобрать письма, которые уже есть в базе (по прямому «да» человека)."),
+};
+
+server.registerTool(
+  "retkit_batch_plan",
+  {
+    title: "Пакет писем: план",
+    description:
+      "План пакетной сборки однотипных писем по эталону — без записи. Для каждого письма: готово / 🌐 нет локалей " +
+      "(переведите сами и пришлите заново) / 🔴 ошибки (число блоков не как в эталоне, нет темы, имя занято). " +
+      "Сначала план, потом retkit_batch_build.",
+    inputSchema: batchInput,
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async (args) => {
+    const data = await studioFetch("/api/batch-mail/plan", { method: "POST", body: args });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(`${data.report}\nЭталон: ${data.plan.master.brand}/${data.plan.master.mail}, namespace ${data.plan.master.namespace}, блоков ${data.plan.master.blockCount}${data.loose?.length ? `\nФайлы вне папок писем (пропущены): ${data.loose.join(", ")}` : ""}`);
+  }
+);
+
+server.registerTool(
+  "retkit_batch_build",
+  {
+    title: "Пакет писем: собрать",
+    description:
+      "Собрать пакет: для каждого письма копия эталона → свой namespace → тексты всех локалей → сборка → проверки " +
+      "(локали, текст, HTML, вес). Пишет в базу студии — только после «да» человека на план. " +
+      "Длинное: ответ — job, итог забирайте retkit_batch_status каждые 10–20 с.",
+    inputSchema: batchInput,
+    annotations: { openWorldHint: false },
+  },
+  async (args) => {
+    const data = await studioFetch("/api/batch-mail/run", { method: "POST", body: args });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(`Сборка начата: job ${data.job}, писем ${data.total}. Итог — retkit_batch_status.`);
+  }
+);
+
+server.registerTool(
+  "retkit_batch_status",
+  {
+    title: "Пакет писем: статус",
+    description: "Прогресс и итог пакетной сборки по job: по каждому письму ✓ / 🟡 / 🔴 и что исправить.",
+    inputSchema: { job: z.string() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async ({ job }) => {
+    const data = await studioFetch(`/api/batch-mail/job?id=${encodeURIComponent(job)}`);
+    if (data?.ok === false && data?.error) throw new Error(data.error);
+    if (!data.done) return asText(`Собирается: ${data.progress?.index + 1 || 1}/${data.progress?.total || "?"} — ${data.progress?.name || ""}. Спросите ещё раз через 10–20 с.`);
+    return asText(data.report);
   }
 );
 

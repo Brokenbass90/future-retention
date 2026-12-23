@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RetKit · Пакет писем</title>
+<style>
+  :root{color-scheme:dark;--bg:#0f1722;--card:#16212f;--line:#24344a;--text:#dce6f4;--mute:#8ea0b6;--blue:#2b6cf6;--green:#22c55e;--yellow:#f5b83d;--red:#f26d5b}
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.45 Inter,system-ui,sans-serif;background:var(--bg);color:var(--text)}
+  header{display:flex;align-items:center;gap:12px;padding:12px 20px;border-bottom:1px solid var(--line)}
+  header a{color:var(--mute);text-decoration:none}
+  header h1{font-size:16px;margin:0}
+  main{max-width:1100px;margin:0 auto;padding:18px 20px 60px}
+  .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+  label.f{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute)}
+  select,input[type=text]{font:inherit;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;min-width:220px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .chip{padding:4px 9px;border-radius:7px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:12px;user-select:none}
+  .chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+  .drop{margin-top:16px;border:2px dashed var(--line);border-radius:12px;padding:26px;text-align:center;color:var(--mute);cursor:pointer}
+  .drop.hot{border-color:var(--blue);color:var(--text)}
+  .drop b{color:var(--text)}
+  button{font:inherit;border:0;border-radius:8px;padding:9px 14px;cursor:pointer;background:var(--blue);color:#fff}
+  button.sec{background:#223044;color:var(--text)}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .bar{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+  .note{color:var(--mute);font-size:12.5px}
+  .st{margin-top:12px;padding:10px 12px;border-radius:9px;background:var(--card);white-space:pre-line}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px;margin-top:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
+  .card.green{border-color:#14532d}.card.yellow{border-color:#7a5a12}.card.red{border-color:#7f1d1d}
+  .card h3{margin:0 0 2px;font-size:14px;display:flex;gap:8px;align-items:center}
+  .card .sub{color:var(--mute);font-size:12px}
+  .card pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,Menlo,monospace;color:#c9d6e8;margin:8px 0 0;max-height:180px;overflow:auto}
+  .locs{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+  .locs button{padding:3px 8px;font-size:11.5px;background:#223044;color:var(--text)}
+  .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  .acts a{color:#93c5fd;font-size:12.5px}
+  dialog{width:min(760px,96vw);height:min(88vh,1000px);border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--text);padding:0}
+  dialog header{justify-content:space-between}
+  dialog iframe{width:100%;height:calc(100% - 52px);border:0;background:#fff}
+  .tog{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--mute)}
+</style></head>
+<body>
+<header><a href="/workbench">← RetKit</a><h1>📦 Пакет писем по эталону</h1></header>
+<main>
+  <div class="row">
+    <label class="f">Бренд<select id="brand"></select></label>
+    <label class="f">Эталон (письмо с плейсхолдерами)<select id="master"></select></label>
+  </div>
+  <label class="f" style="margin-top:12px">Локали пакета (одни для всех писем)</label>
+  <div class="chips" id="locs"></div>
+
+  <div class="drop" id="drop">
+    <b>Перетащите сюда папку с письмами</b> или нажмите, чтобы выбрать.<br>
+    Внутри — папка на каждое письмо, в ней файлы локалей: <code>en.txt</code>, <code>es.txt</code>…<br>
+    Файл: первой строкой <code>Subject: …</code>, дальше блоки <code>{{ … }}</code> в порядке эталона (можно <code>en.json</code> с block_00…).
+    <input type="file" id="pick" webkitdirectory multiple hidden>
+  </div>
+
+  <div class="bar">
+    <button id="planBtn" disabled>Проверить пакет</button>
+    <button id="runBtn" disabled>Собрать</button>
+    <label class="tog"><input type="checkbox" id="overwrite"> пересобрать письма, которые уже есть в базе</label>
+    <button class="sec" id="zipBtn" disabled>⬇ ZIP всех писем</button>
+  </div>
+  <div class="st" id="st">Выберите бренд, эталон и папку.</div>
+  <div class="grid" id="grid"></div>
+</main>
+
+<dialog id="dlg"><header><b id="dlgTitle"></b><button class="sec" onclick="document.getElementById('dlg').close()">✕</button></header><iframe id="frame"></iframe></dialog>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const ALL_LOCALES = ['en','es','pt','ar','fr','id','th','vi','tr','de','it','ru','ja','ko','cn','zh','hi','bn','ms','tl','se','sv','nl','no','uk','az','ur','en_US','ar_KW'];
+  const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} } };
+  let files = [];
+  let lastResult = null;
+  let groups = [];
+  let locales = store.get('retkit.batch.locales', ['en', 'es', 'pt', 'ar', 'fr', 'id', 'th', 'vi', 'tr']);
+
+  function status(text) { $('st').textContent = text; }
+  function el(tag, attrs = {}, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) k === 'class' ? (n.className = v) : k.startsWith('on') ? (n[k] = v) : n.setAttribute(k, v);
+    for (const k of kids) n.append(k);
+    return n;
+  }
+  async function api(url, body) {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+    const data = await r.json().catch(() => ({ ok: false, error: `HTTP ${r.status}` }));
+    if (!r.ok && data.ok !== false) data.ok = false;
+    return data;
+  }
+
+  function renderLocales() {
+    const box = $('locs'); box.textContent = '';
+    for (const code of ALL_LOCALES) {
+      box.append(el('span', { class: 'chip' + (locales.includes(code) ? ' on' : ''), onclick: () => {
+        locales = locales.includes(code) ? locales.filter((c) => c !== code) : [...locales, code];
+        store.set('retkit.batch.locales', locales); renderLocales();
+      } }, code));
+    }
+  }
+
+  async function loadMails() {
+    const data = await api('/api/wb/emails?scope=all');
+    groups = data.emails || [];
+    const brand = $('brand');
+    brand.textContent = '';
+    for (const g of groups) brand.append(el('option', { value: g.brand }, g.brand));
+    const saved = store.get('retkit.batch.brand', '');
+    if (saved && groups.some((g) => g.brand === saved)) brand.value = saved;
+    fillMasters();
+  }
+  function fillMasters() {
+    const g = groups.find((x) => x.brand === $('brand').value);
+    const m = $('master'); m.textContent = '';
+    for (const mail of g?.mails || []) m.append(el('option', { value: mail.name }, mail.name));
+    const saved = store.get('retkit.batch.master', '');
+    if (saved && (g?.mails || []).some((x) => x.name === saved)) m.value = saved;
+  }
+  $('brand').onchange = () => { store.set('retkit.batch.brand', $('brand').value); fillMasters(); };
+  $('master').onchange = () => store.set('retkit.batch.master', $('master').value);
+
+  // ─── Папка: выбор и перетаскивание ───────────────────────────────────────
+  const drop = $('drop');
+  drop.onclick = () => $('pick').click();
+  $('pick').onchange = async (e) => {
+    const list = [...e.target.files].filter((f) => /\.(txt|json)$/i.test(f.name));
+    files = await Promise.all(list.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
+    loaded();
+  };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('hot'); };
+  drop.ondragleave = () => drop.classList.remove('hot');
+  drop.ondrop = async (e) => {
+    e.preventDefault(); drop.classList.remove('hot');
+    const out = [];
+    async function walk(entry, prefix) {
+      if (entry.isFile) {
+        if (!/\.(txt|json)$/i.test(entry.name)) return;
+        const file = await new Promise((res, rej) => entry.file(res, rej));
+        out.push({ path: prefix + entry.name, text: await file.text() });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        let batch;
+        do {
+          batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+          for (const child of batch) await walk(child, prefix + entry.name + '/');
+        } while (batch.length);
+      }
+    }
+    for (const item of [...e.dataTransfer.items]) {
+      const entry = item.webkitGetAsEntry?.();
+      if (entry) await walk(entry, '');
+    }
+    files = out;
+    loaded();
+  };
+  function loaded() {
+    const mails = new Set(files.map((f) => f.path.split('/').slice(-2, -1)[0]).filter(Boolean));
+    status(`Загружено файлов: ${files.length}, писем: ${mails.size}. Нажмите «Проверить пакет».`);
+    $('planBtn').disabled = !files.length;
+    $('runBtn').disabled = true;
+    $('grid').textContent = '';
+  }
+
+  function payload() {
+    return { brand: $('brand').value, master: $('master').value, locales, files, overwrite: $('overwrite').checked };
+  }
+
+  // ─── План ────────────────────────────────────────────────────────────────
+  $('planBtn').onclick = async () => {
+    status('Проверяю…');
+    const data = await api('/api/batch-mail/plan', payload());
+    if (!data.ok) { status('✕ ' + data.error); return; }
+    const p = data.plan;
+    status(`${p.summary}\nЭталон: ${p.master.mail} · namespace ${p.master.namespace} · блоков ${p.master.blockCount}` + (data.loose?.length ? `\nВне папок писем (пропущены): ${data.loose.join(', ')}` : '')
+      + (p.items.some((i) => i.status === 'needs_translation') ? '\n🌐 Недостающие локали может перевести агент (retkit-operator → «доведи пакет»), или соберите без них.' : ''));
+    const grid = $('grid'); grid.textContent = '';
+    for (const it of p.items) {
+      const mark = it.status === 'ready' ? '✓' : it.status === 'needs_translation' ? '🌐' : '🔴';
+      const lines = [...it.problems.map((x) => '🔴 ' + x), ...it.conflicts.map((x) => '⚠ ' + x), ...(it.missingLocales.length ? ['🌐 нет: ' + it.missingLocales.join(', ')] : [])];
+      grid.append(el('div', { class: 'card ' + (it.status === 'ready' ? 'green' : it.status === 'needs_translation' ? 'yellow' : 'red') },
+        el('h3', {}, mark + ' ' + it.name), el('div', { class: 'sub' }, it.mail + ' · ' + it.namespace),
+        lines.length ? el('pre', {}, lines.join('\n')) : ''));
+    }
+    $('runBtn').disabled = !p.items.some((i) => i.status !== 'blocked');
+  };
+
+  // ─── Сборка ──────────────────────────────────────────────────────────────
+  $('runBtn').onclick = async () => {
+    $('runBtn').disabled = true; $('planBtn').disabled = true;
+    const start = await api('/api/batch-mail/run', payload());
+    if (!start.ok) { status('✕ ' + start.error); $('planBtn').disabled = false; return; }
+    const t0 = Date.now();
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const job = await api('/api/batch-mail/job?id=' + encodeURIComponent(start.job));
+      if (!job.done) { status(`Собираю ${(job.progress?.index ?? 0) + 1}/${job.progress?.total ?? '?'} · ${job.progress?.name || ''} · ${Math.round((Date.now() - t0) / 1000)} с`); continue; }
+      $('planBtn').disabled = false;
+      if (!job.ok) { status('✕ ' + job.error); return; }
+      lastResult = job.result;
+      renderResult(job.result);
+      return;
+    }
+  };
+
+  function renderResult(res) {
+    status(res.summary + '\nПроверьте 🔴, откройте нужные локали. В UCC: «Открыть в Коде» → кнопка RetKit «→ UCC».');
+    const grid = $('grid'); grid.textContent = '';
+    const brand = $('brand').value;
+    for (const r of res.results) {
+      const v = r.review?.verdict || (r.built ? 'green' : 'red');
+      const mark = { green: '✓', yellow: '🟡', red: '🔴' }[v];
+      const lines = [];
+      if (r.problems?.length) lines.push(...r.problems.map((x) => '🔴 ' + x));
+      if (r.error) lines.push('🔴 ' + r.error);
+      if (r.missingLocales?.length) lines.push('🌐 нет: ' + r.missingLocales.join(', '));
+      if (r.review?.notBuilt?.length) lines.push('🔴 не собрались: ' + r.review.notBuilt.join(', '));
+      if (r.review && v !== 'green') for (const b of [r.review.lint, r.review.subjects, r.review.text]) for (const line of String(b || '').split('\n').slice(1, 10)) if (line.trim()) lines.push(line);
+      for (const [l, h] of Object.entries(r.review?.html || {})) if (!h.ok || h.kb >= 102) lines.push(`🔴 ${l}: HTML ошибок ${h.issues}, плейсхолдеров ${h.leftoverPlaceholders}, ${h.kb} КБ`);
+      const locs = el('div', { class: 'locs' });
+      for (const l of r.builtLocales || []) locs.append(el('button', { onclick: () => preview(brand, r.mail, l) }, l));
+      const acts = el('div', { class: 'acts' });
+      if (r.built) acts.append(el('a', { href: `/workbench?brand=${encodeURIComponent(brand)}&mail=${encodeURIComponent(r.mail)}`, target: '_blank' }, 'Открыть в «Коде» →'));
+      grid.append(el('div', { class: 'card ' + v }, el('h3', {}, mark + ' ' + r.name), el('div', { class: 'sub' }, r.mail), locs, lines.length ? el('pre', {}, lines.join('\n')) : '', acts));
+    }
+    $('zipBtn').disabled = !res.results.some((r) => r.built);
+  }
+
+  async function preview(brand, mail, locale) {
+    const data = await api(`/api/batch-mail/html?brand=${encodeURIComponent(brand)}&mail=${encodeURIComponent(mail)}&locale=${encodeURIComponent(locale)}&pretty=0`);
+    if (!data.ok) { status('✕ ' + data.error); return; }
+    $('dlgTitle').textContent = `${mail} · ${locale} · ${data.subject || 'без темы'}`;
+    $('frame').srcdoc = data.html;
+    $('dlg').showModal();
+  }
+
+  // ─── ZIP: <письмо>/<локаль>.html + subjects.csv ──────────────────────────
+  async function loadJsZip() {
+    if (window.JSZip) return window.JSZip;
+    await new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      s.onload = resolve; s.onerror = () => reject(new Error('JSZip не загрузился'));
+      document.head.appendChild(s);
+    });
+    return window.JSZip;
+  }
+  $('zipBtn').onclick = async () => {
+    if (!lastResult) return;
+    $('zipBtn').disabled = true;
+    try {
+      const JSZip = await loadJsZip();
+      const zip = new JSZip();
+      const brand = $('brand').value;
+      const csv = [['mail', 'locale', 'subject']];
+      for (const r of lastResult.results.filter((x) => x.built)) {
+        for (const l of r.builtLocales || []) {
+          status(`ZIP: ${r.mail} · ${l}`);
+          const data = await api(`/api/batch-mail/html?brand=${encodeURIComponent(brand)}&mail=${encodeURIComponent(r.mail)}&locale=${encodeURIComponent(l)}`);
+          if (!data.ok) continue;
+          zip.file(`${r.mail}/${l}.html`, data.html);
+          csv.push([r.mail, l, data.subject || '']);
+        }
+      }
+      zip.file('subjects.csv', '\ufeff' + csv.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
+      const blob = await zip.generateAsync({ type: 'blob' });
+      const a = el('a', { href: URL.createObjectURL(blob), download: `batch-${$('master').value}-${new Date().toISOString().slice(0, 10)}.zip` });
+      document.body.append(a); a.click(); a.remove();
+      status(lastResult.summary + '\nZIP скачан.');
+    } catch (error) {
+      status('✕ ZIP: ' + error.message);
+    } finally {
+      $('zipBtn').disabled = false;
+    }
+  };
+
+  renderLocales();
+  loadMails().catch((e) => status('✕ ' + e.message));
+})();
+</script>
+</body></html>
