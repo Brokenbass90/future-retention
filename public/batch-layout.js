@@ -140,8 +140,8 @@
    * @param {string} p.ns — namespace плейсхолдеров
    * @param {() => number} p.nextUid — новый uid для копий блоков
    */
-  function layout({ canvas, blocks, labels, ns, nextUid }) {
-    const work = clone(canvas || []);
+  function layout({ canvas, blocks, labels, ns, nextUid, slug }) {
+    const work = slug ? retrackLinks(clone(canvas || []), slug).canvas : clone(canvas || []);
     const roles = guessRoles(blocks, labels);
     const want = {};
     roles.forEach((r, i) => { (want[r] = want[r] || []).push(i); });
@@ -197,5 +197,56 @@
     return { canvas: work, roles, bound, warnings };
   }
 
-  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot };
+  /**
+   * Трекинг ссылок письма: afftrack=mail_<письмо>, retrack=<письмо> — во всех ссылках
+   * холста (кнопки, картинки-ссылки, <a href> в тексте). Меняются только эти два
+   * параметра и только если они уже есть в ссылке; остальное не трогаем.
+   */
+  function slugTrack(slug) { return String(slug || '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function retrackValue(value, slug) {
+    const s = slugTrack(slug);
+    if (!s || typeof value !== 'string' || !/[?&](?:afftrack|retrack)=/i.test(value)) return value;
+    return value
+      .replace(/([?&](?:amp;)?afftrack=)[^&"'\s<>#]*/gi, `$1mail_${s}`)
+      .replace(/([?&](?:amp;)?retrack=)[^&"'\s<>#]*/gi, `$1${s}`);
+  }
+  function retrackLinks(canvas, slug) {
+    let changed = 0;
+    const out = (canvas || []).map((entry) => {
+      const slots = {};
+      let touched = false;
+      for (const [id, v] of Object.entries(entry?.slots || {})) {
+        const next = retrackValue(v, slug);
+        if (next !== v) { touched = true; changed += 1; }
+        slots[id] = next;
+      }
+      return touched ? { ...entry, slots } : entry;
+    });
+    return { canvas: out, changed };
+  }
+  /** Ссылки холста и что с ними не так: пустые, «#», http://, трекинг не этого письма. */
+  function linksOf(canvas, slug) {
+    const s = slugTrack(slug);
+    const out = [];
+    for (const entry of canvas || []) {
+      for (const [id, raw] of Object.entries(entry?.slots || {})) {
+        const v = String(raw ?? '');
+        const urls = /^(href|url|link)$|(_|^)(href|url|link)(_|$)/i.test(id) ? [v.trim()] : [...v.matchAll(/href=["']([^"']+)["']/gi)].map((m) => m[1]);
+        for (const url of urls) {
+          const issues = [];
+          if (!url || url === '#') issues.push('пустая ссылка');
+          else if (/^http:\/\//i.test(url)) issues.push('http:// — нужна https://');
+          const aff = (url.match(/[?&](?:amp;)?afftrack=([^&"'\s#]*)/i) || [])[1];
+          const ret = (url.match(/[?&](?:amp;)?retrack=([^&"'\s#]*)/i) || [])[1];
+          if (s && aff != null && aff !== `mail_${s}`) issues.push(`afftrack=${aff}, ждём mail_${s}`);
+          if (s && ret != null && ret !== s) issues.push(`retrack=${ret}, ждём ${s}`);
+          if (/multi-links/i.test(url) && aff == null) issues.push('multi-links без afftrack');
+          out.push({ uid: entry.uid, blockId: entry.blockId || entry.id, slot: id, url: url.slice(0, 200), issues });
+        }
+      }
+    }
+    return out;
+  }
+
+  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot, retrackValue, retrackLinks, linksOf };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

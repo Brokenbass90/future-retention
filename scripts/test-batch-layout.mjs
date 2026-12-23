@@ -91,3 +91,18 @@ api.closeBatch();
 assert.equal(canvas.find((e) => e.blockId === "sys-title").slots.text, "Заголовок письма");
 assert.equal(mailName, "master-system");
 console.log("test-batch-layout: ok");
+
+// Трекинг ссылок: afftrack=mail_<письмо>, retrack=<письмо>.
+{
+  const u = "https://api.iqoption.com/v1/multi-links/deposit?aff=7&afftrack=mail_loyalty-program-gift-box-monthly&retrack=loyalty-program-gift-box-level-up";
+  assert.equal(L.retrackValue(u, "withdrawal-completed"), "https://api.iqoption.com/v1/multi-links/deposit?aff=7&afftrack=mail_withdrawal-completed&retrack=withdrawal-completed");
+  assert.equal(L.retrackValue("https://x.com/plain", "welcome"), "https://x.com/plain");
+  assert.equal(L.retrackValue('<a href="https://x.com/?afftrack=a&amp;retrack=b">x</a>', "Welcome"), '<a href="https://x.com/?afftrack=mail_welcome&amp;retrack=welcome">x</a>');
+  const m = [{ uid: 1, blockId: "sys-title", slots: { text: "T" } }, { uid: 2, blockId: "sys-button", slots: { label: "Go", href: u } }, { uid: 3, blockId: "sys-image", slots: { href: "#" } }];
+  const laid = L.layout({ canvas: m, blocks: ["Title", "Go now"], ns: "batch", slug: "welcome", nextUid: () => 900 });
+  assert.equal(laid.canvas.find((e) => e.blockId === "sys-button").slots.href, u.replace("mail_loyalty-program-gift-box-monthly", "mail_welcome").replace("retrack=loyalty-program-gift-box-level-up", "retrack=welcome"));
+  const issues = L.linksOf(laid.canvas, "welcome").filter((l) => l.issues.length);
+  assert.deepEqual(issues.map((l) => l.issues.join(";")), ["пустая ссылка"]);
+  assert.equal(L.linksOf(m, "welcome").find((l) => l.uid === 2).issues.length, 2, "чужой трекинг виден в проверке");
+  console.log("test-batch-layout (links): ok");
+}

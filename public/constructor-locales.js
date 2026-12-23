@@ -273,7 +273,8 @@
     const masterCanvas = host?.getCanvas?.() || null;
     if (masterCanvas && host?.layout) {
       for (const it of items) {
-        const laid = host.layout(masterCanvas, it.data.locales[it.data.ref], it.labels, name);
+        // slug — трекинг ссылок письма: afftrack=mail_<письмо>, retrack=<письмо>.
+        const laid = host.layout(masterCanvas, it.data.locales[it.data.ref], it.labels, name, it.slug);
         it.canvas = laid.canvas;
         it.notes = laid.warnings;
         it.roles = laid.roles;
@@ -359,6 +360,8 @@
         const ll = LL && Object.keys(loc).length > 1 ? LL.lint({ locales: loc, refCode: it.data.ref }) : null;
         const tq = TQ ? TQ.checkLocales({ locales: loc, refCode: it.data.ref }) : null;
         const subj = TQ ? TQ.checkItems(it.data.order.map((c) => ({ id: c, role: 'subject', locale: c, text: it.data.subjects?.[c] || '' }))) : null;
+        const canvas = i === batch.current && host?.getCanvas ? host.getCanvas() : it.canvas;
+        const links = canvas && root.RetKitBatchLayout ? root.RetKitBatchLayout.linksOf(canvas, it.slug) : [];
         return {
           index: i, title: it.title, slug: it.slug, open: i === batch.current,
           locales: it.data.order, ref: it.data.ref,
@@ -368,6 +371,7 @@
           localeLint: ll ? (LL.format(ll, { detail: 'errors' }) || ll.summary) : 'одна локаль',
           textCheck: tq && TQ ? TQ.format(tq, { detail: 'all', limit: 12 }) : '',
           subjectCheck: subj && TQ ? TQ.format(subj, { detail: 'all', limit: 6 }) : '',
+          links: { total: links.length, problems: links.filter((l) => l.issues.length).map((l) => `uid ${l.uid} ${l.blockId}.${l.slot}: ${l.issues.join('; ')} — ${l.url}`) },
         };
       }),
     };
@@ -582,7 +586,7 @@
       }).join('');
       const stats = host?.stats?.() || { bound: 0, plain: 0 };
       bar.innerHTML = `${localesMenu(true)}
-        <button type="button" class="c-loc-name" data-act="copy-first" title="Клик — ${esc(token(data.name, 0))} в буфер; после вставки следующий ляжет сам">${esc(data.name)}</button>
+        <button type="button" class="c-loc-name" data-act="copy-first" title="Набор локалей${batch ? ' пакета (общий для всех писем пакета)' : ''} — это имя стоит в плейсхолдерах ${esc(token(data.name, 0))}. Клик — плейсхолдер в буфер">${batch ? 'набор: ' : ''}${esc(data.name)}</button>
         <div class="c-loc-tabs">${tabs}</div>
         <span class="c-loc-stat${stats.plain ? ' warn' : ''}" title="Тексты письма, привязанные к локалям">🔗 ${stats.bound}${stats.plain ? ` · без локали ${stats.plain}` : ''}</span>`;
     }

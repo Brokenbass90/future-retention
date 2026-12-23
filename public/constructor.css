@@ -2096,5 +2096,9 @@ button.c-loc-name:hover { color: var(--text, #e5edf7); background: var(--surface
 .preheader-row{display:grid !important;grid-template-columns:96px minmax(0,1fr);row-gap:6px}
 .preheader-row label{align-self:center}
 .c-locales-bar{overflow:visible;position:relative;z-index:5}
+/* Строка локалей (и строка пакета над ней) не сжимается: в колонке превью flex-элементы
+   по умолчанию сжимаются до min-height, и вторая строка наезжала на Subject. */
+.c-locales-bar{flex:0 0 auto}
+.c-batch-row .c-loc-name{max-width:none}
 .dev-btn.rtl-toggle{width:auto;min-width:58px}
 .c-loc-rtl{color:#93c5fd;font-weight:400}

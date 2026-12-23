@@ -5078,7 +5078,7 @@ function mountConstructorLocales() {
       if (!quiet) { renderInspector(); syncPaletteToSelection(); scheduleLivePreview(0); }
     },
     // Пакет: разложить тексты письма по ролям в копию мастера (public/batch-layout.js).
-    layout: (master, blocks, labels, ns) => window.RetKitBatchLayout?.layout({ canvas: master, blocks, labels, ns, nextUid }) || null,
+    layout: (master, blocks, labels, ns, slug) => window.RetKitBatchLayout?.layout({ canvas: master, blocks, labels, ns, nextUid, slug }) || null,
     // Пакет: привязать тексты мастера по порядку (block_00 → первый текст письма…).
     // Только когда число текстов совпало с числом блоков — иначе гадать нельзя.
     bindInOrder: (ns, count) => {
