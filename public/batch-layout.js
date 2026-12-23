@@ -320,5 +320,52 @@
     return out;
   }
 
-  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot, retrackValue, retrackLinks, linksOf, unplacedOf, htmlIssues };
+  /** Номер текста в плейсхолдере слота (или -1). */
+  function tokenIndexOf(value, ns) {
+    const m = String(value ?? '').match(new RegExp('\\$\\{\\{\\s*' + String(ns).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.block_(\\d+)\\s*\\}\\}\\$'));
+    return m ? Number(m[1]) : -1;
+  }
+
+  /**
+   * Порядок текстов в письме против порядка в файле: тексты идут сверху вниз так же,
+   * как блоки в txt? → { ok, sequence: [номера по порядку в письме], swaps: [[выше, ниже]…] }
+   */
+  function orderIssues(canvas, ns) {
+    const sequence = [];
+    for (const p of placesOf(canvas)) {
+      const n = tokenIndexOf((canvas[p.index]?.slots || {})[p.slotId], ns);
+      if (n >= 0) sequence.push(n);
+    }
+    const swaps = [];
+    for (let i = 1; i < sequence.length; i += 1) if (sequence[i] < sequence[i - 1]) swaps.push([sequence[i - 1], sequence[i]]);
+    return { ok: !swaps.length, sequence, swaps };
+  }
+
+  /**
+   * Выстроить тексты по порядку файла: места остаются где были, плейсхолдеры в них
+   * раскладываются по возрастанию. Внутри роли (абзацы с абзацами) — чтобы заголовок
+   * не стал кнопкой; если порядок нарушен между ролями — это видно в orderIssues, но
+   * менять роли местами без человека нельзя.
+   */
+  function fixOrder(canvas, ns) {
+    const work = clone(canvas || []);
+    const byRole = {};
+    for (const p of placesOf(work)) {
+      const n = tokenIndexOf((work[p.index]?.slots || {})[p.slotId], ns);
+      if (n >= 0) (byRole[p.role] = byRole[p.role] || []).push({ p, n });
+    }
+    let changed = 0;
+    for (const list of Object.values(byRole)) {
+      const sorted = list.map((x) => x.n).sort((a, b) => a - b);
+      list.forEach((x, i) => {
+        if (x.n === sorted[i]) return;
+        const entry = work[x.p.index];
+        entry.slots[x.p.slotId] = String(entry.slots[x.p.slotId]).replace(/(block_)\d+/, `$1${String(sorted[i]).padStart(2, '0')}`);
+        changed += 1;
+      });
+    }
+    return { canvas: work, changed, after: orderIssues(work, ns) };
+  }
+
+  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot, retrackValue, retrackLinks, linksOf, unplacedOf, htmlIssues, orderIssues, fixOrder, tokenIndexOf };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -350,6 +350,22 @@
     if (!batch?.items[i]) return null;
     return i === batch.current && host?.getCanvas ? host.getCanvas() : batch.items[i].canvas;
   }
+  /** Порядок текстов письма против файла (см. RetKitBatchLayout.orderIssues). */
+  function orderOf(i) {
+    const it = batch?.items[i];
+    const canvas = itemCanvas(i);
+    if (!it || !canvas || !root.RetKitBatchLayout) return { ok: true, swaps: [], sequence: [] };
+    return root.RetKitBatchLayout.orderIssues(canvas, it.data.name);
+  }
+  /** Выстроить тексты открытого письма по порядку файла. */
+  function fixOrder() {
+    if (!batch || !host?.getCanvas || !root.RetKitBatchLayout) return 0;
+    const r = root.RetKitBatchLayout.fixOrder(host.getCanvas(), batch.items[batch.current].data.name);
+    if (r.changed) { host.setCanvas(r.canvas); batch.items[batch.current].canvas = r.canvas; saveBatch(); render(); host?.onChange?.(); }
+    return r;
+  }
+  let stripOpen = false;
+
   /** Тексты письма, которые не встали ни в один блок (номера блоков эталона). */
   function unplaced(i) {
     const it = batch?.items[i];
@@ -385,13 +401,15 @@
           for (const x of r.issues || []) add(x.severity === 'error' ? 'error' : 'warn', x.locale, `${x.block != null ? `блок ${x.block + 1}: ` : ''}${x.code}${x.message ? ` — ${x.message}` : ''}`);
         }
         if (TQ) {
-          const r = TQ.checkLocales({ locales: loc, refCode: ref });
+          const r = TQ.checkLocales({ locales: loc, refCode: ref, roles: it.roles });
           for (const [code, rows] of Object.entries(r.locales)) for (const row of rows) for (const x of row.issues) add(x.level, code, `блок ${row.block}: ${x.message}`);
           for (const code of it.data.order) for (const x of TQ.check(it.data.subjects?.[code] || '', { role: 'subject', locale: code })) add(x.level, code, `тема: ${x.message}`);
         }
         // Холст именно этого письма (во время проверки на экране по очереди холсты всех писем).
         const miss = it.canvas && BL ? BL.unplacedOf(it.canvas, it.data.name, (loc[ref] || []).length) : [];
         if (miss.length) add('error', 'письмо', `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')} «${String(loc[ref][n] || '').slice(0, 40)}»`).join(', ')}`);
+        const ord = it.canvas && BL ? BL.orderIssues(it.canvas, it.data.name) : { ok: true, swaps: [] };
+        if (!ord.ok) add('warn', 'письмо', `порядок текстов не как в файле: ${ord.swaps.map(([a, b]) => `block_${String(a).padStart(2, '0')} стоит выше block_${String(b).padStart(2, '0')}`).join(', ')} — «Выстроить по порядку»`);
         // Замечания раскладки «нет места для…» устарели, если все тексты уже стоят.
         for (const n of it.notes || []) if (miss.length || !/нет места/.test(n)) add('warn', 'письмо', n);
         // Сборка каждой локали и проверка готового HTML.
@@ -467,6 +485,7 @@
           subjectCheck: subj && TQ ? TQ.format(subj, { detail: 'all', limit: 6 }) : '',
           links: { total: links.length, problems: links.filter((l) => l.issues.length).map((l) => `uid ${l.uid} ${l.blockId}.${l.slot}: ${l.issues.join('; ')} — ${l.url}`) },
           unplaced: unplaced(i).map((n) => `block_${String(n).padStart(2, '0')}: ${String(it.data.locales[it.data.ref][n] || '').slice(0, 120)}`),
+          order: (() => { const o = orderOf(i); return o.ok ? 'как в файле' : { sequence: o.sequence, swaps: o.swaps }; })(),
           qa: it.qa ? { errors: it.qa.errors, warnings: it.qa.warnings, lines: it.qa.lines.map((l) => `${l.level === 'error' ? '🔴' : '🟡'} ${l.where}: ${l.message}`) } : 'не запускалась — retkit_batch_tabs с qa=true или кнопка 🧪',
         };
       }),
@@ -689,7 +708,8 @@
     if (batch) {
       const tabs = batch.items.map((it, i) => {
         const miss = unplaced(i);
-        const notes = (it.notes || []).filter((n) => miss.length || !/нет места/.test(n));
+        const ord = orderOf(i);
+        const notes = [...(it.notes || []).filter((n) => miss.length || !/нет места/.test(n)), ...(ord.ok ? [] : [`порядок текстов не как в файле: ${ord.swaps.map(([a, b]) => `${a}↔${b}`).join(', ')}`])];
         if (miss.length) it.problems = [...(it.problems || []).filter((p) => !/^не встали/.test(p)), `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')}`).join(', ')}`];
         else it.problems = (it.problems || []).filter((p) => !/^не встали/.test(p));
         if (it.qa) { if (it.qa.errors) it.problems = [...it.problems.filter((p) => !/^проверка:/.test(p)), `проверка: 🔴${it.qa.errors} 🟡${it.qa.warnings}`]; }
@@ -725,16 +745,27 @@
       });
       // Тексты открытого письма, не вставшие ни в один блок: тянуть на текст в превью или «＋ абзацем».
       const miss = unplaced(batch.current);
-      if (miss.length) {
+      const ord = orderOf(batch.current);
+      if (miss.length || !ord.ok) {
         const it = batch.items[batch.current];
         const strip = document.createElement('div');
         strip.className = 'c-batch-unplaced';
-        strip.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px;padding:6px 8px;border:1px dashed #b45309;border-radius:8px;background:rgba(180,83,9,.08)';
-        strip.innerHTML = `<b style="font-size:12px;color:#fbbf24;white-space:nowrap">⚠ Не встали в письмо:</b>` + miss.map((n) => {
+        strip.style.cssText = 'flex-basis:100%;margin:0 0 6px;padding:6px 8px;border:1px dashed #b45309;border-radius:8px;background:rgba(180,83,9,.08);font-size:12px';
+        const head = miss.length
+          ? `<button type="button" data-toggle style="background:none;border:0;color:#fbbf24;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;padding:0">⚠ Не встали в письмо: ${miss.length} ${stripOpen ? '▾' : '▸'}</button>`
+          : '';
+        const order = ord.ok ? '' : `<div style="display:flex;gap:8px;align-items:center;margin-top:${miss.length ? 6 : 0}px;color:#fcd34d">↕ Порядок текстов не как в файле: ${ord.swaps.map(([a, b]) => `block_${String(a).padStart(2, '0')} стоит выше block_${String(b).padStart(2, '0')}`).join(', ')} <button type="button" class="c-loc-btn" data-fix-order>Выстроить по порядку</button></div>`;
+        const list = miss.length && stripOpen ? `<div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">${miss.map((n) => {
           const text = String(it.data.locales[it.data.ref][n] || '');
-          return `<span class="c-loc-btn" draggable="true" data-token="${esc(token(it.data.name, n))}" title="Перетащите на текст в превью — встанет туда во всех локалях. Или ⌘C/⌘V на наведённый текст." style="cursor:grab;max-width:280px;overflow:hidden;text-overflow:ellipsis">block_${String(n).padStart(2, '0')} «${esc(short(text, 40))}»</span><button type="button" class="c-loc-btn" data-add="${n}" title="Добавить отдельным абзацем перед кнопкой">＋ абзацем</button>`;
-        }).join('');
+          return `<div style="display:flex;gap:6px;align-items:center"><span class="c-loc-btn" draggable="true" data-token="${esc(token(it.data.name, n))}" title="Перетащите на текст в превью: на верх текста — новым блоком выше, на низ — ниже, в середину — заменить. Встанет во всех локалях." style="cursor:grab;flex:1 1 auto;min-width:0;white-space:normal;text-align:left">⠿ block_${String(n).padStart(2, '0')} · ${esc(short(text, 140))}</span><button type="button" class="c-loc-btn" data-add="${n}" title="Добавить отдельным абзацем после последнего абзаца">＋ абзацем</button></div>`;
+        }).join('')}<div style="color:#8b97ab">Тяните строку на текст в превью: на верх текста — блок выше, на низ — ниже, в середину — заменить.</div></div>` : '';
+        strip.innerHTML = head + list + order;
         row.after(strip);
+        strip.querySelector('[data-toggle]')?.addEventListener('click', () => { stripOpen = !stripOpen; render(); });
+        strip.querySelector('[data-fix-order]')?.addEventListener('click', () => {
+          const r = fixOrder();
+          host?.toast?.(r?.after?.ok ? 'Тексты выстроены по порядку файла' : 'Абзацы выстроены; остальное (между заголовком, абзацами и кнопкой) поправьте вручную');
+        });
         strip.querySelectorAll('[data-token]').forEach((el) => el.addEventListener('dragstart', (ev) => {
           ev.dataTransfer.setData('application/x-retkit-token', el.dataset.token);
           ev.dataTransfer.setData('text/plain', el.dataset.token);
@@ -1209,7 +1240,7 @@
   }
 
   root.RetKitConstructorLocales = {
-    mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
+    mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, orderOf, fixOrder, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
     markTokens, tokenIndex, setLocaleString, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },

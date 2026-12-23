@@ -1,0 +1,15 @@
+Objet: Nous n'avons pas pu vérifier vos documents
+
+{{Documents refusés}}
+
+{{Cher trader,}}
+
+{{Malheureusement, nous n'avons pas pu accepter les documents envoyés.}}
+
+{{La photo était floue ou une partie du document était coupée.}}
+
+{{Veuillez envoyer une photo nette du document entier.}}
+
+Note: {{La vérification prend généralement jusqu'à 24 heures.}}
+
+{{Envoyer à nouveau}}

@@ -1,0 +1,15 @@
+Subjek: Kami tidak dapat memverifikasi dokumen Anda
+
+{{Dokumen tidak diterima}}
+
+{{Trader yang terhormat,}}
+
+{{Sayangnya, kami tidak dapat menerima dokumen yang Anda unggah.}}
+
+{{Foto buram atau sebagian dokumen terpotong.}}
+
+{{Silakan unggah foto yang jelas dari seluruh dokumen.}}
+
+Note: {{Verifikasi biasanya memakan waktu hingga 24 jam.}}
+
+{{Unggah lagi}}

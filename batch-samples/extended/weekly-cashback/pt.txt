@@ -1,0 +1,11 @@
+Assunto: Seu cashback semanal: US$ 25,50
+
+{{Cashback semanal}}
+
+{{Caro trader,}}
+
+{{Creditamos US$ 25,50 em sua conta.}}
+
+{{Isso é 5% do seu volume de trading nesta semana.}}
+
+{{Ver saldo}}

@@ -1,0 +1,13 @@
+Objet: Votre dépôt n'a pas abouti
+
+{{Dépôt échoué}}
+
+{{Cher trader,}}
+
+{{Votre banque a refusé le paiement.}}
+
+{{Essayez une autre carte ou un autre moyen de paiement.}}
+
+{{Notre équipe est disponible 24h/24.}}
+
+{{Réessayer}}

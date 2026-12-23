@@ -1,0 +1,13 @@
+Subjek: Hadiah menunggu di akun Anda
+
+Title: {{Hadiah untuk Anda}}
+
+{{Trader yang terhormat,}}
+
+{{Kami telah menambahkan hadiah ke akun Anda.}}
+
+{{Perdagangkan aset apa pun untuk menggunakannya.}}
+
+Highlight: {{Hadiah berakhir pada hari Minggu.}}
+
+Button: {{Ambil hadiah}}

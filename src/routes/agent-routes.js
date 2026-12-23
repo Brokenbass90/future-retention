@@ -132,9 +132,10 @@ export function registerAgentRoutes(router, deps) {
   post("/api/agent/constructor-batch", async (request, response) => {
     try {
       const body = await readRequestBody(request);
-      const action = ["open", "qa"].includes(body?.action) ? body.action : "list";
+      const action = ["open", "qa", "place", "fix_order"].includes(body?.action) ? body.action : "list";
       // qa собирает каждое письмо на каждой локали — дольше 25 с; ответ придёт через job.
-      const reply = await callRelay(request.retkitActor?.token || "", "batch", { action, item: body?.item }, { channel: "constructor", timeoutMs: action === "qa" ? 170_000 : 20_000 });
+      const args = { action, item: body?.item, index: body?.index, uid: body?.uid, slotId: body?.slotId, position: body?.position };
+      const reply = await callRelay(request.retkitActor?.token || "", "batch", args, { channel: "constructor", timeoutMs: action === "qa" ? 170_000 : 20_000 });
       sendJson(response, 200, reply);
     } catch (error) {
       sendJson(response, 500, { ok: false, error: error.message });

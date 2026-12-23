@@ -1,0 +1,13 @@
+Assunto: Um presente espera por você
+
+Title: {{Um presente para você}}
+
+{{Caro trader,}}
+
+{{Adicionamos um presente à sua conta.}}
+
+{{Opere qualquer ativo para usá-lo.}}
+
+Highlight: {{O presente expira no domingo.}}
+
+Button: {{Pegar presente}}

@@ -1,0 +1,7 @@
+Assunto: Sua conta está bloqueada temporariamente
+
+{{Conta bloqueada}}
+
+{{Detectamos atividade incomum e bloqueamos sua conta por segurança.}}
+
+{{Falar com o suporte}}

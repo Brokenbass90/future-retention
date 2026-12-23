@@ -1,0 +1,11 @@
+Subject: Your deposit did not go through
+
+{{Deposit failed}}
+
+{{Dear Trader,}}
+
+{{Your bank declined the payment.}}
+
+{{Please try another card or payment method.}}
+
+{{Try again}}

@@ -5100,6 +5100,8 @@ function mountConstructorLocales() {
     // Пакет: открыто другое письмо — имя письма (для «→ UCC», ZIP и сохранения) берём его.
     batchToCode: () => transferBatchToCode(),
     // Пакет: текст, не вставший в письмо, — отдельным абзацем (после последнего абзаца, иначе перед кнопкой).
+    // Пакет: висящий текст — новым блоком над или под выбранным блоком письма.
+    insertTextBlockAt: (token, uid, position) => insertTextBlockAt(token, uid, position),
     addTextBlock: (token) => {
       const def = blockById("sys-text");
       const texts = state.canvas.filter((e) => e.blockId === "sys-text");
@@ -5151,6 +5153,26 @@ async function readDroppedEntries(dataTransfer) {
   else for (const file of [...(dataTransfer?.files || [])]) if (/\.(txt|json)$/i.test(file.name)) out.push({ path: file.name, name: file.name, text: await file.text() });
   return out;
 }
+/** Новый блок текста с плейсхолдером над/под блоком uid (тот же родитель и слот). */
+function insertTextBlockAt(token, uid, position = "after") {
+  const anchor = entryByUid(uid);
+  const def = blockById("sys-text");
+  if (!anchor || !def) return false;
+  pushCanvasUndo();
+  const entry = createEntry(def, { parentUid: anchor.parentUid, slotId: anchor.slotId, slots: { text: token }, explicitSlots: ["text"] });
+  const at = state.canvas.indexOf(anchor);
+  // «Ниже» — после блока вместе с его вложенными (у текстовых блоков их нет, но порядок держим честно).
+  let end = at;
+  if (position !== "before") {
+    const kids = descendantUids(anchor.uid);
+    while (end + 1 < state.canvas.length && kids.has(String(state.canvas[end + 1].uid))) end += 1;
+  }
+  state.canvas.splice(position === "before" ? at : end + 1, 0, entry);
+  renderCanvas(); renderInspector(); scheduleLivePreview(0);
+  window.RetKitConstructorLocales?.render?.();
+  return entry.uid;
+}
+
 /**
  * Пакет: плашку «не встал в письмо» тянут на текст в превью — слот получает
  * плейсхолдер этого текста, и он встаёт во всех локалях письма сразу.
@@ -5160,15 +5182,23 @@ function wireTokenDrop(doc) {
   doc.__retkitTokenDrop = true;
   const TYPE = "application/x-retkit-token";
   let lit = null;
-  const unlight = () => { if (lit) { lit.style.outline = lit.__rkOutline || ""; lit = null; } };
+  let zone = "replace";
+  const unlight = () => { if (lit) { lit.style.outline = lit.__rkOutline || ""; lit.style.boxShadow = lit.__rkShadow || ""; lit = null; } };
+  // Верхняя четверть текста — новый блок выше, нижняя — ниже, середина — заменить.
+  const zoneOf = (el, y) => { const r = el.getBoundingClientRect(); const k = (y - r.top) / Math.max(1, r.height); return k < 0.25 ? "before" : k > 0.75 ? "after" : "replace"; };
   doc.addEventListener("dragover", (event) => {
     if (![...(event.dataTransfer?.types || [])].includes(TYPE)) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     const el = textElementFrom(event.target);
-    if (el === lit) return;
-    unlight();
-    if (el && hoverSlotFor(el)) { lit = el; el.__rkOutline = el.style.outline; el.style.outline = "2px dashed #f59e0b"; }
+    if (el !== lit) {
+      unlight();
+      if (el && hoverSlotFor(el)) { lit = el; el.__rkOutline = el.style.outline; el.__rkShadow = el.style.boxShadow; }
+    }
+    if (!lit) return;
+    zone = zoneOf(lit, event.clientY);
+    lit.style.outline = zone === "replace" ? "2px dashed #f59e0b" : "";
+    lit.style.boxShadow = zone === "before" ? "0 -3px 0 0 #f59e0b" : zone === "after" ? "0 3px 0 0 #f59e0b" : (lit.__rkShadow || "");
   });
   doc.addEventListener("dragleave", (event) => { if (!event.relatedTarget) unlight(); });
   doc.addEventListener("drop", (event) => {
@@ -5179,6 +5209,12 @@ function wireTokenDrop(doc) {
     const el = textElementFrom(event.target);
     const hit = el ? hoverSlotFor(el) : null;
     if (!hit) { flashCanvasHint("Здесь нет текста блока — бросьте плашку на текст письма или нажмите «＋ абзацем»", 4000); return; }
+    const where = el ? zoneOf(el, event.clientY) : "replace";
+    if (where !== "replace") {
+      insertTextBlockAt(token, hit.uid, where);
+      flashCanvasHint(`Новый абзац ${where === "before" ? "выше" : "ниже"} — во всех локалях письма. Отменить: ⌘Z`, 3500);
+      return;
+    }
     const entry = entryByUid(hit.uid);
     if (!entry) return;
     pushCanvasUndo();
@@ -5320,6 +5356,33 @@ async function agentRelayLoop() {
               await waitForLivePreview(15000);
               reply = { ok: true, result: { opened: items[i].slug, index: i, mailName: $("mailName")?.value?.trim() || "", blocks: state.canvas.length } };
             }
+          } else if (args.action === "place") {
+            // Висящий текст — в письмо: position replace (в слот) | before | after (новым абзацем).
+            const data = api.data;
+            const n = Number(args.index);
+            const tok = "${{ " + data.name + ".block_" + String(n).padStart(2, "0") + " }}$";
+            const target = entryByUid(args.uid);
+            if (!Number.isInteger(n) || n < 0 || n >= (data.locales[data.ref] || []).length) reply = { ok: false, error: `index ${args.index}: такого текста в письме нет` };
+            else if (!target) reply = { ok: false, error: `uid ${args.uid} на холсте нет — retkit_read_canvas` };
+            else if (args.position === "before" || args.position === "after") {
+              const uid = insertTextBlockAt(tok, target.uid, args.position);
+              reply = uid ? { ok: true, result: { inserted: uid, position: args.position, token: tok, unplaced: api.unplaced(api.batch.current) } } : { ok: false, error: "не удалось вставить блок" };
+            } else {
+              const block = blockForEntry(target);
+              const slotId = args.slotId || (block?.slots || []).find((s) => ["text", "richtext"].includes(String(s.kind || "text").toLowerCase()) && slotInspectorGroup(s) === "content")?.id;
+              if (!slotId) reply = { ok: false, error: "у блока нет текстового слота — укажите slotId или position before/after" };
+              else {
+                pushCanvasUndo();
+                target.slots = target.slots || {};
+                target.slots[slotId] = tok;
+                markEntrySlotExplicit(target, slotId);
+                renderCanvas(); renderInspector(); scheduleLivePreview(0); api.render();
+                reply = { ok: true, result: { replaced: { uid: target.uid, slotId }, token: tok, unplaced: api.unplaced(api.batch.current) } };
+              }
+            }
+          } else if (args.action === "fix_order") {
+            const r = api.fixOrder();
+            reply = { ok: true, result: { changed: r?.changed || 0, order: r?.after || api.orderOf(api.batch.current) } };
           } else if (args.action === "qa") {
             await api.qaBatch();
             reply = { ok: true, result: api.batchReport() };

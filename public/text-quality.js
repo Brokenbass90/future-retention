@@ -225,18 +225,24 @@
     const refCode = (opts && opts.refCode && locales[opts.refCode]) ? opts.refCode
       : codes.find((c) => /^en(?:[-_]|$)/i.test(c)) || codes[0];
     const ref = locales[refCode] || [];
+    // Известные роли текстов (пакет: заголовок, приветствие, абзац, кнопка…) — иначе угадываем по длине.
+    const ROLE_MAP = { title: 'heading', heading: 'heading', greeting: 'subheading', subheading: 'subheading', button: 'cta', cta: 'cta', text: 'body', body: 'body', highlight: 'body', note: 'body' };
+    const known = Array.isArray(opts && opts.roles) ? opts.roles.map((r) => ROLE_MAP[r] || 'body') : null;
     const out = {};
     let errors = 0, warnings = 0;
     for (const code of codes) {
       const blocks = Array.isArray(locales[code]) ? locales[code] : [];
       const rows = [];
+      // Блоков не столько, сколько в эталоне: тексты съехали, поблочно сравнивать нельзя
+      // (сама ошибка — у проверки локалей). Проверяем только сам текст.
+      const aligned = blocks.length === ref.length;
       blocks.forEach((text, i) => {
         const refText = ref[i];
         const issues = check(text, { locale: code });
-        if (code !== refCode && refText != null) {
+        if (code !== refCode && refText != null && aligned) {
           const d = diffNumbers(refText, text);
           if (d.missing.length || d.extra.length) issues.push(issue('error', 'numbers', `числа не как в ${refCode}: нет ${d.missing.join(', ') || '—'}, лишние ${d.extra.join(', ') || '—'}`));
-          const role = guessRole(refText);
+          const role = known ? known[i] || 'body' : guessRole(refText);
           if (role !== 'body') {
             const a = visibleLength(refText), b = visibleLength(text);
             if (b > Math.max(a * 1.6, a + 12) && b > ROLES[role].warn) issues.push(issue(b > ROLES[role].error ? 'error' : 'warn', 'overflow', `${ROLES[role].label}? ${b} симв. против ${a} в ${refCode} — может не влезть`));

@@ -108,3 +108,20 @@ console.log("test-batch-layout: ok");
   assert.equal(L.linksOf(m, "welcome").find((l) => l.uid === 2).issues.length, 2, "чужой трекинг виден в проверке");
   console.log("test-batch-layout (links): ok");
 }
+
+// Порядок текстов: видно нарушение, «выстроить» раскладывает по порядку внутри роли.
+{
+  const t = (n) => `\${{ batch.block_0${n} }}$`;
+  const c = [{ uid: 1, blockId: "sys-title", slots: { text: t(0) } }, { uid: 2, blockId: "sys-text", slots: { text: t(3) } }, { uid: 3, blockId: "sys-text", slots: { text: t(2) } }, { uid: 4, blockId: "sys-button", slots: { label: t(4) } }];
+  const o = L.orderIssues(c, "batch");
+  assert.equal(o.ok, false);
+  assert.deepEqual(o.swaps, [[3, 2]]);
+  const f = L.fixOrder(c, "batch");
+  assert.equal(f.changed, 2);
+  assert.equal(f.after.ok, true);
+  assert.equal(c[1].slots.text, t(3), "исходный холст не тронут");
+  // Между ролями (кнопка выше заголовка) — не трогаем, только показываем.
+  const c2 = [{ uid: 1, blockId: "sys-button", slots: { label: t(1) } }, { uid: 2, blockId: "sys-title", slots: { text: t(0) } }];
+  assert.equal(L.fixOrder(c2, "batch").after.ok, false);
+  console.log("test-batch-layout (order): ok");
+}

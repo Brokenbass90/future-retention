@@ -1469,6 +1469,44 @@ server.registerTool(
 );
 
 server.registerTool(
+  "retkit_batch_place",
+  {
+    title: "Пакет: поставить висящий текст",
+    description:
+      "Текст открытого письма пакета, не вставший в блок (поле unplaced у retkit_batch_tabs), — в письмо: " +
+      "position=replace — в текстовый слот блока uid (slotId — необязательно), before/after — новым абзацем над/под блоком uid. " +
+      "Встаёт во всех локалях письма (ставится плейсхолдер). uid — из retkit_read_canvas.",
+    inputSchema: {
+      index: z.number().int().describe("Номер текста (block_NN → NN) из unplaced"),
+      uid: z.union([z.string(), z.number()]).describe("uid блока на холсте"),
+      position: z.enum(["replace", "before", "after"]).optional().describe("По умолчанию replace"),
+      slotId: z.string().optional(),
+    },
+    annotations: { openWorldHint: false },
+  },
+  async ({ index, uid, position = "replace", slotId }) => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "place", index, uid, position, slotId } });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
+  "retkit_batch_fix_order",
+  {
+    title: "Пакет: выстроить тексты по порядку файла",
+    description: "Открытое письмо пакета: тексты (абзацы с абзацами и т.д.) раскладываются по местам в порядке файла. Что осталось не по порядку между ролями — в ответе (order), это решает человек или правка холста.",
+    inputSchema: {},
+    annotations: { openWorldHint: false },
+  },
+  async () => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "fix_order" } });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
   "retkit_batch_plan",
   {
     title: "Пакет писем: план",

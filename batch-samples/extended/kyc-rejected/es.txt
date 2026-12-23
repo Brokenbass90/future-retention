@@ -1,0 +1,15 @@
+Asunto: No pudimos verificar tus documentos
+
+{{Documentos no aceptados}}
+
+{{Estimado trader:}}
+
+{{Lamentablemente, no pudimos aceptar los documentos que subiste.}}
+
+{{La foto estaba borrosa o parte del documento estaba cortada.}}
+
+{{Sube una foto nítida del documento completo.}}
+
+Note: {{La verificación suele tardar hasta 24 horas.}}
+
+{{Subir de nuevo}}

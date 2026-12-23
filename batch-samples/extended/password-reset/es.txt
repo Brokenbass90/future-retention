@@ -1,0 +1,9 @@
+Asunto: Restablece tu contraseña
+
+{{Restablecer contraseña}}
+
+{{Estimado trader:}}
+
+{{Recibimos una solicitud para restablecer tu contraseña. El enlace es válido durante 1 hora.}}
+
+{{Restablecer contraseña}}

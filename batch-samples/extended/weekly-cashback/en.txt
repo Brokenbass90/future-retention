@@ -1,0 +1,11 @@
+Subject: Your weekly cashback: $25.50
+
+{{Weekly cashback}}
+
+{{Dear Trader,}}
+
+{{We have credited $25.50 to your account.}}
+
+{{That is 5% of your trading volume this week.}}
+
+{{View balance}}

@@ -84,3 +84,12 @@ const undeclared = checkSpec({ ...spec, placeholders: [] }, { brands: ["X_IQ"] }
 assert.ok(undeclared.warnings.some((w) => /cashback_amount/.test(w)));
 
 console.log("test-text-quality: ok");
+
+// Пакет: известные роли и съехавшие локали.
+{
+  const shifted = T.checkLocales({ locales: { en: ["Account blocked", "Dear Trader,", "We noticed.", "Contact support"], pt: ["Conta bloqueada", "Detectamos atividade incomum.", "Falar com o suporte"] } });
+  assert.equal(shifted.errors + shifted.warnings, 0, "локаль без блока — поблочно не сравниваем (ошибку даёт проверка локалей)");
+  const withRoles = T.checkLocales({ locales: { en: ["Password reset", "Text.", "Reset"], fr: ["Réinitialisation du mot de passe", "Texte.", "Réinitialiser"] }, roles: ["title", "text", "button"] });
+  assert.equal(withRoles.warnings, 0, "заголовок — не кнопка, если роль известна");
+  console.log("test-text-quality (roles): ok");
+}
