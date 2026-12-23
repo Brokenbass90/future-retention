@@ -6289,7 +6289,15 @@ async function transferBatchToCode() {
         const subject = data.subjects?.[code] ? `Subject: ${data.subjects[code]}\n\n` : "";
         localeRaw[code] = subject + (list || []).map((b) => `{{${b}}}`).join("\n\n");
       }
-      localStorage.setItem(key, JSON.stringify([{ id: `ns-${Date.now().toString(36)}${i}`, name: ns, locales: JSON.parse(JSON.stringify(data.locales)), localeRaw, localeIssues: {}, referenceLocale: data.ref }]));
+      const nsEntry = { id: `ns-${Date.now().toString(36)}${i}`, name: ns, locales: JSON.parse(JSON.stringify(data.locales)), localeRaw, localeIssues: {}, referenceLocale: data.ref };
+      localStorage.setItem(key, JSON.stringify([nsEntry]));
+      // Сразу собрать все локали письма: экспорт «Кода» (ZIP, «→ UCC») берёт собранные
+      // локали, а без сборки у рабочей копии есть только EN.
+      const built = await fetch("/api/wb/build-email", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ brand, mail, namespaces: [nsEntry] }),
+      }).then((r) => r.json()).catch((e) => ({ ok: false, error: e.message }));
+      if (built && built.ok === false) throw new Error(`сборка локалей: ${built.error || "ошибка"}`);
       out.push({ title: item.title, slug, mail, ns, locales: data.order, subjects: data.subjects || {} });
     } catch (error) {
       failed.push(`${item.title}: ${error.message}`);

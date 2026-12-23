@@ -102,7 +102,9 @@ console.log("test-batch-layout: ok");
   const laid = L.layout({ canvas: m, blocks: ["Title", "Go now"], ns: "batch", slug: "welcome", nextUid: () => 900 });
   assert.equal(laid.canvas.find((e) => e.blockId === "sys-button").slots.href, u.replace("mail_loyalty-program-gift-box-monthly", "mail_welcome").replace("retrack=loyalty-program-gift-box-level-up", "retrack=welcome"));
   const issues = L.linksOf(laid.canvas, "welcome").filter((l) => l.issues.length);
-  assert.deepEqual(issues.map((l) => l.issues.join(";")), ["пустая ссылка"]);
+  assert.deepEqual(issues.map((l) => l.issues.join(";")), [], "картинка без ссылки — не ошибка");
+  const btnless = L.linksOf([{ uid: 5, blockId: "sys-button", slots: { href: "#" } }, { uid: 6, blockId: "sys-footer", slots: { link_color: "" } }], "welcome").filter((l) => l.issues.length);
+  assert.deepEqual(btnless.map((l) => `${l.uid}:${l.issues}`), ["5:у кнопки нет ссылки"], "кнопка без ссылки — ошибка, цвет ссылки — не ссылка");
   assert.equal(L.linksOf(m, "welcome").find((l) => l.uid === 2).issues.length, 2, "чужой трекинг виден в проверке");
   console.log("test-batch-layout (links): ok");
 }

@@ -231,10 +231,15 @@
     for (const entry of canvas || []) {
       for (const [id, raw] of Object.entries(entry?.slots || {})) {
         const v = String(raw ?? '');
-        const urls = /^(href|url|link)$|(_|^)(href|url|link)(_|$)/i.test(id) ? [v.trim()] : [...v.matchAll(/href=["']([^"']+)["']/gi)].map((m) => m[1]);
+        // Слот ссылки — href/url/link или …_href/_url/_link (не link_color и прочие настройки).
+        const isLinkSlot = /^(href|url|link)$|_(href|url|link)$/i.test(id);
+        const urls = isLinkSlot ? [v.trim()] : [...v.matchAll(/href=["']([^"']+)["']/gi)].map((m) => m[1]);
+        // Пустая ссылка — ошибка только у кнопки: у логотипа и картинки ссылка не обязательна.
+        const isButton = /button|cta|btn/i.test(String(entry.blockId || entry.id || '')) || /^(primary|secondary|button|cta)_/i.test(id);
         for (const url of urls) {
           const issues = [];
-          if (!url || url === '#') issues.push('пустая ссылка');
+          if ((!url || url === '#') && isLinkSlot && !isButton) continue;
+          if (!url || url === '#') issues.push('у кнопки нет ссылки');
           else if (/^http:\/\//i.test(url)) issues.push('http:// — нужна https://');
           const aff = (url.match(/[?&](?:amp;)?afftrack=([^&"'\s#]*)/i) || [])[1];
           const ret = (url.match(/[?&](?:amp;)?retrack=([^&"'\s#]*)/i) || [])[1];

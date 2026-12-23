@@ -995,7 +995,7 @@
     if (root.JSZip) return root.JSZip;
     await new Promise((resolve, reject) => {
       const s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      s.src = '/vendor/jszip.min.js';
       s.onload = resolve; s.onerror = () => reject(new Error('JSZip не загрузился'));
       document.head.appendChild(s);
     });
