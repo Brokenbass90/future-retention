@@ -213,7 +213,7 @@ function inspectPortableSlotDefaults(block) {
     const label = `slot "${slot.id}" default`;
     if (/\r|\n|\u0000|\u2028|\u2029/.test(value)) errors.push(`${label} cannot contain line breaks`);
     if (/[#!]\{/.test(value)) errors.push(`${label} cannot contain Pug interpolation`);
-    if (/^\s*(?:!?=|-\s|\+[a-z]|&attributes\b|:\s*[a-z]|(?:if|unless|else|each|for|while|case|when|include|extends|mixin)\b)/i.test(value)) {
+    if (/^\s*(?:!?=|-\s|\+[a-z]|&attributes\b|:\s*[a-z])/i.test(value) || /^\s*(?:if|unless|else|each|for|while|case|when|include|extends|mixin)\b/.test(value)) {
       errors.push(`${label} cannot begin with Pug syntax`);
     }
     if (/\{\{\s*[A-Z][A-Z0-9_]*\s*\}\}/.test(value)) errors.push(`${label} cannot create a child-slot marker`);

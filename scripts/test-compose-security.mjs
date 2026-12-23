@@ -252,6 +252,15 @@ try {
     /Stylus|quotes|import/i,
   );
 
+  // Ключевые слова Pug — только строчными: обычная фраза письма с заглавной буквы проходит,
+  // строчное «if …» / «each …» в начале значения — нет.
+  for (const text of ["If you did not make this change, contact support.", "For your security, we sent a code.", "When you are ready, deposit."]) {
+    const ok = composeEmailFromBlocks({ ...baseArgs, mailName: `slot-sentence-${text.slice(0, 2).toLowerCase().replace(/[^a-z]/g, "x")}`, blocks: [adHocEntry({ slots: { text } })] });
+    assert.ok(ok, `«${text}» — обычный текст, не Pug`);
+  }
+  expectComposeFailure("slot data cannot start with a lowercase Pug keyword",
+    { ...baseArgs, mailName: "slot-pug-if", blocks: [adHocEntry({ slots: { text: "if true" } })] }, /Pug syntax/i);
+
   // Core/API/AI guard: composeEmailFromBlocks is the shared write path. An
   // unsafe request must fail before it removes or rewrites an existing mail.
   const sentinelMailName = "asset-sentinel";

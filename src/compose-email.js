@@ -220,7 +220,8 @@ function normalizeTypedSlotValue(block, slot, raw) {
   if (/[#!]\{/.test(value)) {
     failSlot(block, slot, "cannot contain Pug interpolation (#{...}/!{...})");
   }
-  if (/^\s*(?:!?=|-\s|\+[a-z]|&attributes\b|:\s*[a-z]|(?:if|unless|else|each|for|while|case|when|include|extends|mixin)\b)/i.test(value)) {
+  // Ключевые слова Pug — только строчными: «If you did not…», «For your security…» — обычный текст письма.
+  if (/^\s*(?:!?=|-\s|\+[a-z]|&attributes\b|:\s*[a-z])/i.test(value) || /^\s*(?:if|unless|else|each|for|while|case|when|include|extends|mixin)\b/.test(value)) {
     failSlot(block, slot, "cannot begin with Pug syntax");
   }
   if (/\{\{\s*[A-Z][A-Z0-9_]*\s*\}\}/.test(value)) {
