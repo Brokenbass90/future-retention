@@ -3475,8 +3475,14 @@ function setLiveStatus(text, cls) {
   el.className = "preview-pane-status" + (cls ? " " + cls : "");
 }
 
+let _batchPanelTimer = null;
 function scheduleLivePreview(delay = 650) {
   saveCanvasState();
+  // Пакет: «📋 Разбор письма» и точки на вкладках считаются по холсту — после любой
+  // правки холста (руками, перетаскиванием, агентом) пересчитываем их.
+  if (window.RetKitConstructorLocales?.batch && !_batchPanelTimer) {
+    _batchPanelTimer = setTimeout(() => { _batchPanelTimer = null; window.RetKitConstructorLocales.render(); }, 250);
+  }
   if (_livePreviewTimer) clearTimeout(_livePreviewTimer);
   _livePreviewTimer = null;
   const stage = $("previewStage");
