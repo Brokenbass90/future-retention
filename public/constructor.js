@@ -5102,6 +5102,8 @@ function mountConstructorLocales() {
     // Пакет: текст, не вставший в письмо, — отдельным абзацем (после последнего абзаца, иначе перед кнопкой).
     // Пакет: висящий текст — новым блоком над или под выбранным блоком письма.
     insertTextBlockAt: (token, uid, position) => insertTextBlockAt(token, uid, position),
+    // Пакет: «Разбор письма» — показать блок в превью.
+    selectUid: (uid) => selectCanvas(uid),
     addTextBlock: (token) => {
       const def = blockById("sys-text");
       const texts = state.canvas.filter((e) => e.blockId === "sys-text");

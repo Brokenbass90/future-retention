@@ -364,7 +364,111 @@
     if (r.changed) { host.setCanvas(r.canvas); batch.items[batch.current].canvas = r.canvas; saveBatch(); render(); host?.onChange?.(); }
     return r;
   }
-  let stripOpen = false;
+
+  let reviewOpen = true;
+  const ROLE_RU = { title: 'заголовок', heading: 'заголовок', subtitle: 'подзаголовок', greeting: 'приветствие', text: 'абзац', body: 'абзац', highlight: 'выделение', note: 'примечание', button: 'кнопка', cta: 'кнопка' };
+
+  /** Где в письме стоит текст block_NN: uid блока холста. */
+  function uidOfText(canvas, ns, n) {
+    const re = new RegExp('\\$\\{\\{\\s*' + String(ns).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.block_0*' + n + '\\s*\\}\\}\\$');
+    const e = (canvas || []).find((x) => Object.values(x?.slots || {}).some((v) => re.test(String(v ?? ''))));
+    return e ? e.uid : null;
+  }
+
+  /** Живые проблемы локалей письма (без сборки): пропуски, лишние блоки, язык, числа, длины, темы. */
+  function liveIssues(it) {
+    const out = [];
+    const LL = root.RetKitLocaleLint; const TQ = root.RetKitTextQuality;
+    const loc = it.data.locales; const ref = it.data.ref;
+    const seen = new Set();
+    const add = (level, where, block, message) => { const k = `${where}|${block}|${message}`; if (!seen.has(k)) { seen.add(k); out.push({ level, where, block, message }); } };
+    if (LL && Object.keys(loc).length > 1) for (const x of LL.lint({ locales: loc, refCode: ref }).issues || []) add(x.severity === 'error' ? 'error' : 'warn', x.locale, x.block ?? null, x.message || x.code);
+    if (TQ) {
+      const r = TQ.checkLocales({ locales: loc, refCode: ref, roles: it.roles });
+      for (const [code, rows] of Object.entries(r.locales)) for (const row of rows) for (const x of row.issues) add(x.level, code, row.block - 1, x.message);
+      for (const code of it.data.order) for (const x of TQ.check(it.data.subjects?.[code] || '', { role: 'subject', locale: code })) add(x.level, code, null, `тема: ${x.message}`);
+    }
+    return out.sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1));
+  }
+
+  function renderReview(i) {
+    const it = batch?.items[i];
+    const canvas = itemCanvas(i);
+    if (!it || !canvas || typeof document === 'undefined') return null;
+    const ns = it.data.name; const ref = it.data.ref;
+    const texts = it.data.locales[ref] || [];
+    const miss = new Set(unplaced(i));
+    const ord = orderOf(i);
+    const badOrder = new Set(ord.swaps.flat());
+    const issues = liveIssues(it);
+    const html = (it.qa?.lines || []).filter((l) => l.src === 'html');
+    const errors = issues.filter((x) => x.level === 'error').length + html.filter((x) => x.level === 'error').length + (miss.size ? 1 : 0);
+    const warns = issues.length + html.length - errors + (miss.size ? 1 : 0) + (ord.ok ? 0 : 1);
+    const placed = texts.length - miss.size;
+    const box = document.createElement('div');
+    box.className = 'c-batch-review';
+    const tone = errors ? '#ef4444' : warns ? '#f59e0b' : '#22c55e';
+    box.style.cssText = `flex-basis:100%;margin:0 0 6px;border:1px solid ${tone}66;border-left:4px solid ${tone};border-radius:8px;background:#0f1722;font:12.5px/1.45 Inter,system-ui,sans-serif;color:#e6edf7`;
+    const head = `<button type="button" data-review-toggle style="all:unset;cursor:pointer;display:flex;gap:10px;align-items:center;width:100%;padding:7px 10px;box-sizing:border-box">
+      <b>📋 Разбор письма «${esc(it.title)}»</b>
+      <span style="color:${miss.size ? '#fbbf24' : '#86efac'}">тексты в письме ${placed}/${texts.length}</span>
+      ${errors ? `<span style="color:#fca5a5">🔴 ${errors}</span>` : ''}${warns ? `<span style="color:#fcd34d">🟡 ${warns}</span>` : ''}${!errors && !warns ? '<span style="color:#86efac">✓ всё на месте</span>' : ''}
+      <span style="margin-left:auto;color:#8b97ab">${reviewOpen ? 'свернуть ▾' : 'развернуть ▸'}</span></button>`;
+    if (!reviewOpen) { box.innerHTML = head; box.querySelector('[data-review-toggle]').addEventListener('click', () => { reviewOpen = true; render(); }); return box; }
+    const sec = (title, body) => body ? `<div style="padding:4px 10px 8px"><div style="color:#8b97ab;font-size:11px;letter-spacing:.04em;text-transform:uppercase;margin:4px 0">${title}</div>${body}</div>` : '';
+    const rowsTexts = texts.map((t, n) => {
+      const role = ROLE_RU[it.roles?.[n]] || it.roles?.[n] || 'текст';
+      const num = String(n).padStart(2, '0');
+      if (miss.has(n)) {
+        return `<div style="display:flex;gap:6px;align-items:center;margin:3px 0;padding:5px 7px;border-radius:6px;background:rgba(245,158,11,.14);border:1px dashed #f59e0b">
+          <span draggable="true" data-token="${esc(token(ns, n))}" title="Тяните на текст в превью: на верх текста — новый блок выше, на низ — ниже, в середину — заменить. Встанет во всех локалях." style="cursor:grab;flex:1;min-width:0">⠿ <b style="color:#fbbf24">⚠ ${num} ${esc(role)}</b> — нет в письме · ${esc(short(t, 120))}</span>
+          <button type="button" class="c-loc-btn" data-add="${n}" title="Добавить отдельным абзацем после последнего абзаца">＋ абзацем</button></div>`;
+      }
+      const warnOrd = badOrder.has(n);
+      return `<div data-show="${n}" title="Показать в письме" style="cursor:pointer;margin:2px 0;padding:4px 7px;border-radius:6px;background:${warnOrd ? 'rgba(234,179,8,.12)' : 'rgba(34,197,94,.10)'}">
+        <b style="color:${warnOrd ? '#fcd34d' : '#86efac'}">${warnOrd ? '↕' : '✓'} ${num} ${esc(role)}</b> · ${esc(short(t, 120))}</div>`;
+    }).join('');
+    const orderBar = ord.ok ? '' : `<div style="display:flex;gap:8px;align-items:center;margin-top:6px;color:#fcd34d">↕ Порядок не как в файле: ${ord.swaps.map(([a, b]) => `${String(a).padStart(2, '0')} стоит выше ${String(b).padStart(2, '0')}`).join(', ')} <button type="button" class="c-loc-btn" data-fix-order>Выстроить по порядку</button></div>`;
+    const hint = miss.size ? '<div style="color:#8b97ab;margin-top:4px">Оранжевые строки тяните мышкой на текст в превью письма. Зелёные — клик покажет, где текст стоит.</div>' : '';
+    const issueRow = (x) => {
+      const where = String(x.where || '');
+      const isLoc = it.data.order.includes(where);
+      const b = x.block != null && x.block >= 0 ? ` · блок ${String(x.block).padStart(2, '0')}` : '';
+      return `<div ${isLoc ? `data-goto="${esc(where)}" data-block="${x.block ?? ''}" title="Открыть эту локаль${b ? ' и показать блок' : ''}"` : ''} style="${isLoc ? 'cursor:pointer;' : ''}margin:2px 0;padding:4px 7px;border-radius:6px;background:${x.level === 'error' ? 'rgba(239,68,68,.12)' : 'rgba(234,179,8,.10)'};display:flex;gap:6px;align-items:center">
+        <span style="flex:1">${x.level === 'error' ? '🔴' : '🟡'} <b>${esc(where.toUpperCase())}</b>${b} — ${esc(x.message)}</span>${isLoc ? `<button type="button" class="c-loc-btn" data-edit-loc="${esc(where)}" title="Открыть текст локали и поправить">✎ ${esc(where.toUpperCase())}</button>` : ''}</div>`;
+    };
+    const locBody = issues.length ? issues.slice(0, 30).map(issueRow).join('') : '';
+    const qaBody = it.qa ? (html.length ? html.slice(0, 20).map(issueRow).join('') : '<div style="color:#86efac">✓ собранный HTML на всех локалях без ошибок</div>') : '<div style="color:#8b97ab">ещё не запускали — кнопка 🧪 Проверить пакет</div>';
+    box.innerHTML = head
+      + sec(`Тексты файла (${esc(ref.toUpperCase())}) по порядку`, rowsTexts + orderBar + hint)
+      + sec('Локали — клик: открыть локаль, ✎ — поправить текст', locBody)
+      + sec(`🧪 Собранные письма${it.qa ? ` · ${new Date(it.qa.at).toLocaleTimeString().slice(0, 5)}` : ''}`, qaBody);
+    box.querySelector('[data-review-toggle]').addEventListener('click', () => { reviewOpen = false; render(); });
+    box.querySelectorAll('[data-show]').forEach((el) => el.addEventListener('click', () => {
+      const uid = uidOfText(host?.getCanvas?.(), ns, Number(el.dataset.show));
+      if (uid != null) host?.selectUid?.(uid);
+    }));
+    box.querySelectorAll('[data-goto]').forEach((el) => el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-edit-loc]')) return;
+      const code = el.dataset.goto; const blk = el.dataset.block;
+      setActive(code);
+      if (blk !== '') { const uid = uidOfText(host?.getCanvas?.(), ns, Number(blk)); if (uid != null) host?.selectUid?.(uid); }
+    }));
+    box.querySelectorAll('[data-edit-loc]').forEach((el) => el.addEventListener('click', () => openEditor(el.dataset.editLoc)));
+    box.querySelector('[data-fix-order]')?.addEventListener('click', () => {
+      const r = fixOrder();
+      host?.toast?.(r?.after?.ok ? 'Тексты выстроены по порядку файла' : 'Абзацы выстроены; остальное (между заголовком, абзацами и кнопкой) поправьте вручную');
+    });
+    box.querySelectorAll('[data-token]').forEach((el) => el.addEventListener('dragstart', (ev) => {
+      ev.dataTransfer.setData('application/x-retkit-token', el.dataset.token);
+      ev.dataTransfer.setData('text/plain', el.dataset.token);
+      ev.dataTransfer.effectAllowed = 'copy';
+    }));
+    box.querySelectorAll('[data-add]').forEach((el) => el.addEventListener('click', () => {
+      if (host?.addTextBlock?.(token(ns, Number(el.dataset.add)))) { render(); host?.onChange?.(); }
+    }));
+    return box;
+  }
 
   /** Тексты письма, которые не встали ни в один блок (номера блоков эталона). */
   function unplaced(i) {
@@ -421,9 +525,9 @@
           try {
             let html = await host.buildHtml(code);
             if (host.applyRtl) html = host.applyRtl(html, code);
-            for (const x of BL ? BL.htmlIssues(html, { locale: code, slug: it.slug }) : []) add(x.level, code, x.message);
+            for (const x of BL ? BL.htmlIssues(html, { locale: code, slug: it.slug }) : []) lines.push({ level: x.level, where: code, message: x.message, src: 'html' });
           } catch (error) {
-            add('error', code, `не собралось: ${error.message}`);
+            lines.push({ level: 'error', where: code, message: `не собралось: ${error.message}`, src: 'html' });
           }
         }
         const errors = lines.filter((l) => l.level === 'error').length;
@@ -446,15 +550,21 @@
     const rows = batch.items.map((it, i) => {
       const q = it.qa;
       const mark = !q ? '…' : q.errors ? '🔴' : q.warnings ? '🟡' : '✓';
-      const lines = (q?.lines || []).map((l) => `<div style="margin-left:18px;color:${l.level === 'error' ? '#fca5a5' : '#fcd34d'}">${l.level === 'error' ? '🔴' : '🟡'} <b>${esc(String(l.where).toUpperCase())}</b> ${esc(l.message)}</div>`).join('');
+      const lines = (q?.lines || []).map((l) => `<div data-open="${i}" data-loc-go="${esc(it.data.order.includes(l.where) ? l.where : '')}" style="cursor:pointer;margin-left:18px;color:${l.level === 'error' ? '#fca5a5' : '#fcd34d'}">${l.level === 'error' ? '🔴' : '🟡'} <b>${esc(String(l.where).toUpperCase())}</b> ${esc(l.message)}</div>`).join('');
       return `<div style="margin:8px 0"><a href="#" data-open="${i}" style="color:#e6edf7;font-weight:700;text-decoration:none">${mark} ${esc(it.title)}</a>${q ? ` <span style="color:#8b97ab">🔴${q.errors} 🟡${q.warnings}</span>` : ''}${lines}</div>`;
     }).join('');
     const bad = batch.items.filter((it) => it.qa?.errors).length;
     box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><b style="font-size:14px">🧪 Проверка пакета</b><span style="color:#8b97ab">${bad ? `с ошибками: ${bad} из ${batch.items.length}` : 'ошибок нет'}</span><button type="button" data-x style="margin-left:auto;background:none;border:0;color:#8b97ab;font-size:18px;cursor:pointer">×</button></div>
-      <div style="color:#8b97ab;margin-bottom:6px">Клик по письму — открыть его. 🔴 — исправить до выгрузки, 🟡 — посмотреть.</div>${rows}`;
+      <div style="color:#8b97ab;margin-bottom:6px">Клик по строке — откроется это письмо и нужная локаль, а над превью — «📋 Разбор письма» с тем же списком. 🔴 — исправить до выгрузки, 🟡 — посмотреть.</div>${rows}`;
     document.body.appendChild(box);
     box.querySelector('[data-x]').addEventListener('click', () => box.remove());
-    box.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); switchItem(Number(a.dataset.open)); }));
+    box.querySelectorAll('[data-open]').forEach((a) => a.addEventListener('click', (e) => {
+      e.preventDefault();
+      reviewOpen = true;
+      const i = Number(a.dataset.open);
+      if (i !== batch.current) switchItem(i); else render();
+      if (a.dataset.locGo) setActive(a.dataset.locGo);
+    }));
   }
 
   /**
@@ -743,38 +853,10 @@
         try { await qaBatch((n, total) => { b.textContent = `🧪 ${n}/${total}`; }); } finally { b.disabled = false; b.textContent = label; }
         showQa();
       });
-      // Тексты открытого письма, не вставшие ни в один блок: тянуть на текст в превью или «＋ абзацем».
-      const miss = unplaced(batch.current);
-      const ord = orderOf(batch.current);
-      if (miss.length || !ord.ok) {
-        const it = batch.items[batch.current];
-        const strip = document.createElement('div');
-        strip.className = 'c-batch-unplaced';
-        strip.style.cssText = 'flex-basis:100%;margin:0 0 6px;padding:6px 8px;border:1px dashed #b45309;border-radius:8px;background:rgba(180,83,9,.08);font-size:12px';
-        const head = miss.length
-          ? `<button type="button" data-toggle style="background:none;border:0;color:#fbbf24;font:700 12px Inter,system-ui,sans-serif;cursor:pointer;padding:0">⚠ Не встали в письмо: ${miss.length} ${stripOpen ? '▾' : '▸'}</button>`
-          : '';
-        const order = ord.ok ? '' : `<div style="display:flex;gap:8px;align-items:center;margin-top:${miss.length ? 6 : 0}px;color:#fcd34d">↕ Порядок текстов не как в файле: ${ord.swaps.map(([a, b]) => `block_${String(a).padStart(2, '0')} стоит выше block_${String(b).padStart(2, '0')}`).join(', ')} <button type="button" class="c-loc-btn" data-fix-order>Выстроить по порядку</button></div>`;
-        const list = miss.length && stripOpen ? `<div style="display:flex;flex-direction:column;gap:5px;margin-top:6px">${miss.map((n) => {
-          const text = String(it.data.locales[it.data.ref][n] || '');
-          return `<div style="display:flex;gap:6px;align-items:center"><span class="c-loc-btn" draggable="true" data-token="${esc(token(it.data.name, n))}" title="Перетащите на текст в превью: на верх текста — новым блоком выше, на низ — ниже, в середину — заменить. Встанет во всех локалях." style="cursor:grab;flex:1 1 auto;min-width:0;white-space:normal;text-align:left">⠿ block_${String(n).padStart(2, '0')} · ${esc(short(text, 140))}</span><button type="button" class="c-loc-btn" data-add="${n}" title="Добавить отдельным абзацем после последнего абзаца">＋ абзацем</button></div>`;
-        }).join('')}<div style="color:#8b97ab">Тяните строку на текст в превью: на верх текста — блок выше, на низ — ниже, в середину — заменить.</div></div>` : '';
-        strip.innerHTML = head + list + order;
-        row.after(strip);
-        strip.querySelector('[data-toggle]')?.addEventListener('click', () => { stripOpen = !stripOpen; render(); });
-        strip.querySelector('[data-fix-order]')?.addEventListener('click', () => {
-          const r = fixOrder();
-          host?.toast?.(r?.after?.ok ? 'Тексты выстроены по порядку файла' : 'Абзацы выстроены; остальное (между заголовком, абзацами и кнопкой) поправьте вручную');
-        });
-        strip.querySelectorAll('[data-token]').forEach((el) => el.addEventListener('dragstart', (ev) => {
-          ev.dataTransfer.setData('application/x-retkit-token', el.dataset.token);
-          ev.dataTransfer.setData('text/plain', el.dataset.token);
-          ev.dataTransfer.effectAllowed = 'copy';
-        }));
-        strip.querySelectorAll('[data-add]').forEach((el) => el.addEventListener('click', () => {
-          if (host?.addTextBlock?.(token(it.data.name, Number(el.dataset.add)))) { render(); host?.onChange?.(); }
-        }));
-      }
+      // 📋 Разбор открытого письма: все тексты файла по порядку (где стоят в письме),
+      // что не встало (тянуть на письмо), порядок, проблемы локалей и итог 🧪 — всё кликабельно.
+      const panel = renderReview(batch.current);
+      if (panel) row.after(panel);
       row.querySelector('[data-act="batch-close"]')?.addEventListener('click', () => {
         if (confirm(`Удалить пакет: ${batch.items.length} писем и все их локали? Мастер останется на холсте.`)) deleteBatch();
       });
