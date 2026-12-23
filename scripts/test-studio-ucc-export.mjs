@@ -23,7 +23,9 @@ console.log("✓ studio → UCC: info/allLocales, оба режима «Кода
   assert.equal(fn.subjectFromTxt("{{Только блоки}}"), "");
   assert.ok(fn.TXT_LABEL_LINE_RE.test("Preheader: "));
   assert.ok(!fn.TXT_LABEL_LINE_RE.test("Por meio deste e-mail, informamos: x"), "обычная фраза с двоеточием — не подпись");
-  assert.match(block, /subject = subjectFromTxt\(ns\.localeRaw\?\.\[code\]\)/, "тема уходит в UCC");
+  assert.match(block, /subject: localeSubject\(code\)/, "тема уходит в UCC");
+  assert.equal((block.match(/subject: localeSubject\(code\)/g) || []).length, 2, "тема и у письма из базы, и у HTML с плейсхолдерами");
+  assert.match(block, /const subject = subjectFromTxt\(raw\)/, "тема — из txt локали");
   console.log("✓ тема из txt (Subject/Assunto/Тема) уходит в UCC; подписи не считаются текстом вне блоков");
 }
 
