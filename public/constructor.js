@@ -5061,10 +5061,24 @@ function mountConstructorLocales() {
     boundNamespace: () => {
       const seen = new Map();
       for (const item of canvasTextSlots()) {
+        // Общие наборы (футер) — не набор письма.
+        if (/footer/i.test(String(item.entry?.blockId || ""))) continue;
         for (const m of String(item.value || "").matchAll(/\$\{\{\s*([A-Za-z0-9_-]+)\.block_\d+\s*\}\}\$/g)) seen.set(m[1], (seen.get(m[1]) || 0) + 1);
       }
-      return [...seen.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "";
+      return [...seen.entries()].filter(([ns]) => !/^footer/i.test(ns)).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
     },
+    // Пакет: у каждого письма своя копия мастера — холст целиком.
+    getCanvas: () => JSON.parse(JSON.stringify(state.canvas)),
+    setCanvas: (canvas, { quiet = false } = {}) => {
+      if (!Array.isArray(canvas)) return;
+      state.canvas = JSON.parse(JSON.stringify(canvas));
+      for (const e of state.canvas) if (typeof e?.uid === "number" && Number.isFinite(e.uid)) state._uidCounter = Math.max(state._uidCounter, e.uid + 1);
+      state.selectedUid = null;
+      renderCanvas();
+      if (!quiet) { renderInspector(); syncPaletteToSelection(); scheduleLivePreview(0); }
+    },
+    // Пакет: разложить тексты письма по ролям в копию мастера (public/batch-layout.js).
+    layout: (master, blocks, labels, ns) => window.RetKitBatchLayout?.layout({ canvas: master, blocks, labels, ns, nextUid }) || null,
     // Пакет: привязать тексты мастера по порядку (block_00 → первый текст письма…).
     // Только когда число текстов совпало с числом блоков — иначе гадать нельзя.
     bindInOrder: (ns, count) => {

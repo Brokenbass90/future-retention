@@ -1,0 +1,201 @@
+/*! RetKit batch-layout — раскладка текстов письма по мастер-шаблону конструктора.
+ *
+ * Задача. Мастер собран в конструкторе (заголовок, приветствие, абзацы, картинка,
+ * подсветка, кнопка, футер). У писем пакета текстов разное количество: где-то три
+ * абзаца, где-то один, где-то есть подсветка, где-то нет. Сравнивать «по порядку и
+ * по количеству» нельзя — раскладываем по РОЛЯМ:
+ *
+ *   1. Роль каждого текста письма: подпись в txt («Title: {{…}}», «Button: {{…}}»…)
+ *      или по смыслу: первый — заголовок; «Dear Trader,» — приветствие; короткий
+ *      последний без точки — кнопка; остальное — абзацы.
+ *   2. Роль каждого текстового места мастера — по блоку (sys-title, sys-text…) или по
+ *      имени слота (title, text, label…).
+ *   3. Своя копия мастера: абзацев больше — блок абзаца копируется (после последнего),
+ *      меньше — лишние убираются; роли нет в письме (подсветка) — блок убирается.
+ *      Картинки, лого, футер не трогаем.
+ *   4. Места получают ${{ ns.block_NN }}$ — NN = номер текста в письме.
+ *
+ *  API (root.RetKitBatchLayout):
+ *   rolesFromTxt(text) → ['title', '', 'button', …] — подписи блоков txt ('' — без подписи)
+ *   guessRoles(blocks, labels?) → роль каждого текста
+ *   placesOf(canvas) → текстовые места мастера с ролями
+ *   layout({ canvas, blocks, labels?, ns, nextUid }) → { canvas, roles, bound, warnings }
+ */
+(function (root) {
+  'use strict';
+
+  const ROLE_BY_BLOCK = {
+    'sys-title': [['text', 'title']],
+    'sys-subtitle': [['text', 'greeting']],
+    'sys-text': [['text', 'text']],
+    'sys-button': [['label', 'button']],
+    'sys-callout': [['text', 'highlight']],
+    'sys-note': [['text', 'note']],
+    'sys-outer': [['preheader', 'preheader']],
+    'sys-starter': [['title', 'title'], ['hello', 'greeting'], ['body', 'text']],
+    'sys-two-buttons': [['primary_label', 'button'], ['secondary_label', 'button']],
+  };
+  // Не системные блоки — по имени слота.
+  const ROLE_BY_SLOT = [
+    [/(^|_)preheader(_|$)/i, 'preheader'],
+    [/(^|_)(callout|highlight)(_|$)/i, 'highlight'],
+    [/(^|_)note(_|$)/i, 'note'],
+    [/(^|_)(btn|button|cta)(_|$)|(^|_)label$/i, 'button'],
+    [/(^|_)(subtitle|subheading|hello|greeting)(_|$)/i, 'greeting'],
+    [/(^|_)(title|heading|headline)(_|$)/i, 'title'],
+    [/(^|_)(text|body|paragraph|desc|description|content)(_|$)/i, 'text'],
+  ];
+  // Роли, блоки которых можно копировать и убирать под количество текстов.
+  const ELASTIC = new Set(['text', 'highlight', 'note', 'greeting', 'title', 'button']);
+  const LABELS = [
+    ['preheader', /^(pre-?header|preheader text|прехедер)$/i],
+    ['title', /^(title|heading|headline|заголовок|тайтл)$/i],
+    ['greeting', /^(greeting|hello|hi|subtitle|приветствие|подзаголовок)$/i],
+    ['button', /^(button|cta|btn|кнопка)$/i],
+    ['highlight', /^(highlight|callout|подсветка)$/i],
+    ['note', /^(note|footnote|примечание|сноска)$/i],
+    ['text', /^(text|body|paragraph|p\s?\d*|текст|абзац)$/i],
+  ];
+  const GREETING_RE = /^(dear|hi|hello|hey|good (morning|afternoon|evening)|здравствуй|привет|добрый|уважаем|estimad|querid|hola|caro|cara|prezad|olá|ola|cher|chère|bonjour|liebe|lieber|hallo|ciao|gentile|halo|yth|kính|chào|sayın|merhaba|عزيز|مرحب|สวัสดี|เรียน)/i;
+
+  const strip = (t) => String(t == null ? '' : t).replace(/<[^>]+>/g, ' ').replace(/@@/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+  const token = (ns, i) => '${{ ' + ns + '.block_' + String(i).padStart(2, '0') + ' }}$';
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+
+  /** Подписи блоков txt: «Title: {{…}}» → 'title'. По одной на блок {{ }} в порядке файла. */
+  function rolesFromTxt(text) {
+    const out = [];
+    for (const line of String(text || '').replace(/\r\n?/g, '\n').split('\n')) {
+      const n = (line.match(/\{\{/g) || []).length;
+      if (!n) continue;
+      const m = line.match(/^\s*([\p{L}][\p{L}\p{M}\d ]{0,29}):\s*\{\{/u);
+      const label = m ? m[1].trim() : '';
+      const role = label ? (LABELS.find(([, re]) => re.test(label)) || [''])[0] : '';
+      out.push(role);
+      for (let i = 1; i < n; i += 1) out.push('');
+    }
+    return out;
+  }
+
+  /** Роль каждого текста письма: подпись, если есть, иначе по смыслу. */
+  function guessRoles(blocks, labels) {
+    const list = (blocks || []).map(strip);
+    const roles = list.map((_, i) => (labels && labels[i]) || '');
+    const free = (i) => !roles[i];
+    const isButton = (t) => t.length <= 32 && t.split(' ').length <= 5 && !/[.:;,!?]$/.test(t);
+    // Заголовок — первый неподписанный, если он не похож на приветствие.
+    if (!roles.includes('title')) {
+      const i = roles.findIndex((r, n) => !r && list[n]);
+      if (i >= 0 && !GREETING_RE.test(list[i]) && list[i].length <= 120) roles[i] = 'title';
+    }
+    // Приветствие — короткое «Dear Trader,» в начале письма.
+    if (!roles.includes('greeting')) {
+      for (let i = 0; i < Math.min(3, list.length); i += 1) {
+        if (free(i) && list[i].length <= 60 && (GREETING_RE.test(list[i]) || /[,:]$/.test(list[i]))) { roles[i] = 'greeting'; break; }
+      }
+    }
+    // Кнопка — последний короткий текст без точки.
+    if (!roles.includes('button')) {
+      for (let i = list.length - 1; i >= 0; i -= 1) {
+        if (!free(i)) continue;
+        if (isButton(list[i])) roles[i] = 'button';
+        break;
+      }
+    }
+    return roles.map((r, i) => r || (list[i] ? 'text' : 'text'));
+  }
+
+  function roleOfSlot(blockId, slotId) {
+    const byBlock = ROLE_BY_BLOCK[String(blockId || '')];
+    if (byBlock) { const hit = byBlock.find(([s]) => s === slotId); return hit ? hit[1] : null; }
+    if (/footer|logo|image|img|social|divider|space/i.test(String(blockId || ''))) return null;
+    for (const [re, role] of ROLE_BY_SLOT) if (re.test(String(slotId || ''))) return role;
+    return null;
+  }
+
+  /** Текстовые места мастера в порядке документа: [{ index, uid, slotId, role }]. */
+  function placesOf(canvas) {
+    const out = [];
+    (canvas || []).forEach((entry, index) => {
+      const blockId = entry?.blockId || entry?.id;
+      const slotIds = new Set([...Object.keys(entry?.slots || {}), ...(ROLE_BY_BLOCK[blockId] || []).map(([s]) => s)]);
+      for (const slotId of slotIds) {
+        const role = roleOfSlot(blockId, slotId);
+        if (role) out.push({ index, uid: entry.uid, blockId, slotId, role });
+      }
+    });
+    return out;
+  }
+
+  function hasChildren(canvas, uid) {
+    return canvas.some((e) => String(e?.parentUid) === String(uid));
+  }
+
+  /**
+   * Своя копия мастера под тексты письма.
+   * @param {object} p
+   * @param {Array} p.canvas — холст мастера (не меняется)
+   * @param {string[]} p.blocks — тексты эталонной локали письма
+   * @param {string[]} [p.labels] — подписи из txt (rolesFromTxt)
+   * @param {string} p.ns — namespace плейсхолдеров
+   * @param {() => number} p.nextUid — новый uid для копий блоков
+   */
+  function layout({ canvas, blocks, labels, ns, nextUid }) {
+    const work = clone(canvas || []);
+    const roles = guessRoles(blocks, labels);
+    const want = {};
+    roles.forEach((r, i) => { (want[r] = want[r] || []).push(i); });
+    const warnings = [];
+    let uidSeed = 0;
+    const newUid = () => (typeof nextUid === 'function' ? nextUid() : `b${Date.now().toString(36)}${(uidSeed += 1)}`);
+
+    // Подгоняем число блоков каждой роли. Только простые блоки (без вложенных) с одной ролью.
+    const elasticRoles = new Set([...Object.keys(want), ...placesOf(work).map((p) => p.role)]);
+    for (const role of elasticRoles) {
+      if (!ELASTIC.has(role)) continue;
+      const need = (want[role] || []).length;
+      const places = placesOf(work).filter((p) => p.role === role);
+      const single = places.filter((p) => (ROLE_BY_BLOCK[p.blockId] || [[p.slotId]]).length === 1 && !hasChildren(work, p.uid));
+      if (places.length < need) {
+        const last = single[single.length - 1];
+        if (!last) {
+          if (!places.length) warnings.push(`в мастере нет места для «${role}» — тексты ${want[role].map((i) => `block_${String(i).padStart(2, '0')}`).join(', ')} не попали в письмо`);
+          continue;
+        }
+        let at = work.findIndex((e) => String(e.uid) === String(last.uid));
+        for (let k = places.length; k < need; k += 1) {
+          const copy = { ...clone(work[at]), uid: newUid() };
+          work.splice(at + 1, 0, copy);
+          at += 1;
+        }
+      } else if (places.length > need) {
+        let extra = places.length - need;
+        for (const p of [...single].reverse()) {
+          if (!extra) break;
+          const i = work.findIndex((e) => String(e.uid) === String(p.uid));
+          if (i >= 0) { work.splice(i, 1); extra -= 1; }
+        }
+        if (extra) warnings.push(`в мастере остались лишние места «${role}»: ${extra} — уберите вручную`);
+      }
+    }
+
+    // Привязка: места роли по порядку ← тексты этой роли по порядку.
+    const used = {};
+    let bound = 0;
+    for (const p of placesOf(work)) {
+      const list = want[p.role] || [];
+      const n = used[p.role] || 0;
+      if (n >= list.length) continue;
+      used[p.role] = n + 1;
+      const entry = work[p.index];
+      entry.slots = entry.slots || {};
+      entry.slots[p.slotId] = token(ns, list[n]);
+      if (!Array.isArray(entry.explicitSlots)) entry.explicitSlots = [];
+      if (!entry.explicitSlots.includes(p.slotId)) entry.explicitSlots.push(p.slotId);
+      bound += 1;
+    }
+    return { canvas: work, roles, bound, warnings };
+  }
+
+  root.RetKitBatchLayout = { rolesFromTxt, guessRoles, placesOf, layout, roleOfSlot };
+})(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -184,9 +184,10 @@
 
   /** Тексты одной папки письма ([{ name, text }]) → локали, темы, прехедер. */
   function buildSet(entries) {
-    const locales = {}; const subjects = {}; const preheaders = {}; const rejected = [];
+    const locales = {}; const subjects = {}; const preheaders = {}; const rejected = []; const labels = {};
     for (const file of entries) {
       const text = String(file.text || '');
+      if (/\.txt$/i.test(file.name) && root.RetKitBatchLayout) labels[localeCodeOf(file.name)] = root.RetKitBatchLayout.rolesFromTxt(text);
       if (/\.txt$/i.test(file.name) && root.LocaleValidator) {
         const v = root.LocaleValidator.validate(text, file.name);
         if (!v.ok) { rejected.push(`${file.name}: ${v.reason}`); continue; }
@@ -208,7 +209,7 @@
     const codes = Object.keys(locales);
     const ref = codes.includes('en') ? 'en' : codes.find((c) => /^en/.test(c)) || codes[0];
     const order = ref ? [ref, ...codes.filter((c) => c !== ref).sort()] : [];
-    return { locales, subjects, preheaderBlock: preheaders[ref] ?? Object.values(preheaders)[0] ?? null, ref, order, rejected };
+    return { locales, subjects, preheaderBlock: preheaders[ref] ?? Object.values(preheaders)[0] ?? null, ref, order, rejected, labels: labels[ref] || null };
   }
 
   /** Тексты мастера ещё не привязаны — привязать по порядку (block_00 → первый текст…). */
@@ -243,10 +244,13 @@
       const set = buildSet(entries);
       if (!set.order.length) { host?.toast?.(`Локали не загружены. ${set.rejected.join('; ')}`); return; }
       batch = null; saveBatch();
-      data = { name: ns || safeName(title), ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock };
+      data = { name: ns || 'batch', ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock };
       active = 'original';
       save(); relint(); render();
-      const bound = ensureBound();
+      let bound = '';
+      const laid = host?.layout?.(host.getCanvas(), set.locales[set.ref], set.labels, data.name);
+      if (laid) { host.setCanvas(laid.canvas); bound = ` Тексты разложены по ролям: ${laid.bound}.${laid.warnings.length ? ` ⚠ ${laid.warnings.join('; ')}` : ''}`; }
+      else bound = ensureBound();
       host?.toast?.(`Локали «${title}»: ${set.order.length}.${bound}`);
       host?.onChange?.(); host?.onImported?.(data);
       return;
@@ -261,28 +265,40 @@
       const problems = [...set.rejected];
       for (const code of set.order) if (set.locales[code].length !== refCount) problems.push(`${code}: блоков ${set.locales[code].length}, в ${set.ref} — ${refCount}`);
       for (const code of set.order) if (!set.subjects[code]) problems.push(`${code}: нет темы (Subject: …)`);
-      items.push({ title, slug: slugOf(title), problems,
+      items.push({ title, slug: slugOf(title), problems, labels: set.labels,
         data: { name, ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock } });
     }
+    // Своя копия мастера на письмо: тексты по ролям (заголовок, приветствие, абзацы,
+    // подсветка, кнопка); абзацев больше — блоки копируются, меньше — лишние убираются.
+    const masterCanvas = host?.getCanvas?.() || null;
+    if (masterCanvas && host?.layout) {
+      for (const it of items) {
+        const laid = host.layout(masterCanvas, it.data.locales[it.data.ref], it.labels, name);
+        it.canvas = laid.canvas;
+        it.notes = laid.warnings;
+        it.roles = laid.roles;
+      }
+    }
     if (!items.length) { host?.toast?.('Ни в одной папке нет локалей'); return; }
-    const counts = new Set(items.map((it) => it.data.locales[it.data.ref].length));
-    if (counts.size > 1) for (const it of items) it.problems.push(`блоков ${it.data.locales[it.data.ref].length} — у писем пакета разное число блоков`);
-    batch = { ns: name, master: host?.mailName?.() || '', items, current: 0 };
+    batch = { ns: name, master: host?.mailName?.() || '', masterCanvas, items, current: 0 };
     data = clone(items[0].data);
     active = data.ref;
+    if (items[0].canvas) host.setCanvas(items[0].canvas);
     save(); saveBatch(); relint(); render();
-    const bound = ensureBound();
+    const bound = items[0].canvas ? ' Тексты разложены по ролям, у каждого письма своя копия мастера.' : ensureBound();
     host?.onBatchSwitch?.(items[0]);
     host?.onChange?.();
-    const bad = items.filter((it) => it.problems.length).length;
+    const bad = items.filter((it) => it.problems.length || it.notes?.length).length;
     host?.toast?.(`📦 Пакет: писем ${items.length}, локалей ${new Set(items.flatMap((it) => it.data.order)).size}.${bound}${bad ? ` С замечаниями: ${bad} (наведите на вкладку).` : ''}${skipped.length ? ` Без локалей: ${skipped.join(', ')}.` : ''}`);
   }
 
   function switchItem(i) {
     if (!batch || !batch.items[i] || i === batch.current) return;
     if (data) batch.items[batch.current].data = clone(data);
+    if (batch.items[batch.current].canvas && host?.getCanvas) batch.items[batch.current].canvas = host.getCanvas();
     batch.current = i;
     data = clone(batch.items[i].data);
+    if (batch.items[i].canvas && host?.setCanvas) host.setCanvas(batch.items[i].canvas);
     if (active !== 'original' && !data.order.includes(active)) active = data.ref;
     save(); saveBatch(); relint(); render();
     host?.onBatchSwitch?.(batch.items[i]);
@@ -292,7 +308,9 @@
   function closeBatch() {
     if (!batch) return;
     const master = batch.master;
+    const masterCanvas = batch.masterCanvas;
     batch = null; saveBatch();
+    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas);
     if (master) host?.onBatchSwitch?.({ slug: master, master: true });
     render();
   }
@@ -304,6 +322,7 @@
     const button = bar?.querySelector('[data-act="batch-zip"]');
     const keep = batch.current;
     if (data) batch.items[keep].data = clone(data);
+    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
     const csv = [['mail', 'locale', 'subject']];
     try {
       const JSZip = await loadJsZip();
@@ -312,6 +331,7 @@
       let done = 0;
       for (const item of batch.items) {
         data = clone(item.data);
+        if (item.canvas && host?.setCanvas) host.setCanvas(item.canvas, { quiet: true });
         for (const code of item.data.order) {
           done += 1;
           if (button) button.textContent = `⬇ ${done}/${total}`;
@@ -330,6 +350,7 @@
       host?.toast?.(`ZIP пакета не собран: ${error.message}`);
     } finally {
       data = clone(batch.items[keep].data);
+      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
       if (button) button.textContent = '⬇ ZIP пакета';
       relint(); render();
     }
@@ -509,8 +530,10 @@
     }
     if (batch) {
       const tabs = batch.items.map((it, i) => {
-        const tip = it.problems.length ? it.problems.join('\n') : `${it.title}: ${it.data.order.join(', ')}`;
-        const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : '';
+        const notes = it.notes || [];
+        const roles = it.roles ? `\nТексты: ${it.roles.map((r, n) => `${String(n).padStart(2, '0')} ${r}`).join(' · ')}` : '';
+        const tip = [...it.problems, ...notes].join('\n') || `${it.title}: ${it.data.order.join(', ')}${roles}`;
+        const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : notes.length ? '<i class="c-loc-dot warn"></i>' : '';
         return `<button type="button" class="c-loc-tab${i === batch.current ? ' active' : ''}" data-batch="${i}" title="${esc(tip)}">${esc(it.title)}${dot}</button>`;
       }).join('');
       const row = document.createElement('div');

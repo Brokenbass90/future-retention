@@ -70,13 +70,13 @@ assert.equal(api.data.subjects.en, "Welcome, trader");
 // Пакет переживает перезагрузку страницы (localStorage).
 assert.ok(store.get("retkit-constructor-batch-v1"));
 
-// Письмо с другим числом блоков помечается.
+// Письма с разным числом блоков — норма (раскладка по ролям, scripts/test-batch-layout.mjs).
 await api.importDropped([
   ...files.filter((f) => f.path.includes("/welcome/")),
   { path: "x/short/en.txt", name: "en.txt", text: "Subject: S\n{{a}}\n{{b}}" },
 ]);
 const short = api.batch.items.find((i) => i.slug === "short");
-assert.ok(short.problems.some((p) => /разное число блоков/.test(p)));
+assert.ok(!short.problems.some((p) => /разное число блоков/.test(p)));
 assert.equal(api.batch.ns, "batch", "холст уже привязан — тот же namespace");
 
 // Одна папка — обычный набор локалей, пакет закрывается.
