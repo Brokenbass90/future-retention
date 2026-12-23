@@ -5388,6 +5388,16 @@ async function agentRelayLoop() {
                 reply = { ok: true, result: { replaced: { uid: target.uid, slotId }, token: tok, unplaced: api.unplaced(api.batch.current) } };
               }
             }
+          } else if (args.action === "locale") {
+            // Тексты локали открытого письма: без blocks/subject — прочитать; с ними — записать целиком.
+            const data = api.data;
+            const code = String(args.locale || "").toLowerCase();
+            if (!code) reply = { ok: true, result: { ref: data.ref, locales: Object.fromEntries(Object.entries(data.locales).map(([k, v]) => [k, { subject: data.subjects?.[k] || "", blocks: v }])) } };
+            else if (args.blocks == null && args.subject == null) reply = data.locales[code] ? { ok: true, result: { locale: code, subject: data.subjects?.[code] || "", blocks: data.locales[code], reference: data.locales[data.ref] } } : { ok: false, error: `локали ${code} нет` };
+            else {
+              const r = api.setLocaleBlocks(code, args.blocks, args.subject);
+              reply = r.ok ? { ok: true, result: { ...r, unplaced: api.unplaced(api.batch.current) } } : { ok: false, error: r.error };
+            }
           } else if (args.action === "fix_order") {
             const r = api.fixOrder();
             reply = { ok: true, result: { changed: r?.changed || 0, order: r?.after || api.orderOf(api.batch.current) } };

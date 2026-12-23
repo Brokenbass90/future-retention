@@ -820,6 +820,12 @@
         const miss = unplaced(i);
         const ord = orderOf(i);
         const notes = [...(it.notes || []).filter((n) => miss.length || !/нет места/.test(n)), ...(ord.ok ? [] : [`порядок текстов не как в файле: ${ord.swaps.map(([a, b]) => `${a}↔${b}`).join(', ')}`])];
+        // Число блоков локалей — по текущим текстам (после правки ✎ или агентом точка уходит).
+        {
+          const refN = (it.data.locales[it.data.ref] || []).length;
+          const counts = it.data.order.filter((c) => c !== it.data.ref && (it.data.locales[c] || []).length !== refN).map((c) => `${c}: блоков ${(it.data.locales[c] || []).length}, в ${it.data.ref} — ${refN}`);
+          it.problems = [...(it.problems || []).filter((p) => !/^[\w-]+: блоков \d+, в [\w-]+ — \d+$/.test(p)), ...counts];
+        }
         if (miss.length) it.problems = [...(it.problems || []).filter((p) => !/^не встали/.test(p)), `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')}`).join(', ')}`];
         else it.problems = (it.problems || []).filter((p) => !/^не встали/.test(p));
         if (it.qa) { if (it.qa.errors) it.problems = [...it.problems.filter((p) => !/^проверка:/.test(p)), `проверка: 🔴${it.qa.errors} 🟡${it.qa.warnings}`]; }
@@ -1131,6 +1137,20 @@
     return true;
   }
 
+  /** Агент: вся локаль открытого письма целиком (порядок блоков как в эталоне) и/или тема. */
+  function setLocaleBlocks(code, blocks, subject) {
+    if (!data || !code) return { ok: false, error: 'нет открытых локалей' };
+    const c = String(code).toLowerCase();
+    if (!data.locales[c]) return { ok: false, error: `локали ${c} нет. Есть: ${Object.keys(data.locales).join(', ')}` };
+    if (Array.isArray(blocks)) {
+      if (!blocks.length) return { ok: false, error: 'пустой список блоков' };
+      data.locales[c] = blocks.map((t) => String(t ?? ''));
+    }
+    if (typeof subject === 'string') data.subjects = { ...(data.subjects || {}), [c]: subject };
+    save(); relint(); render(); host?.onChange?.();
+    return { ok: true, locale: c, blocks: data.locales[c].length, reference: (data.locales[data.ref] || []).length, subject: data.subjects?.[c] || '' };
+  }
+
   function refStrings() {
     return data ? (data.locales[data.ref] || []).map((t, i) => ({ index: i, label: `block_${pad(i)} · ${short(t)}` })) : [];
   }
@@ -1324,7 +1344,7 @@
   root.RetKitConstructorLocales = {
     mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, orderOf, fixOrder, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
-    markTokens, tokenIndex, setLocaleString, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
+    markTokens, tokenIndex, setLocaleString, setLocaleBlocks, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },
     get data() { return data ? JSON.parse(JSON.stringify(data)) : null; },
     get lint() { return lint; },

@@ -280,7 +280,7 @@ const SERVER_INSTRUCTIONS = [
   "Вкладка зависла или устарела после деплоя — retkit_studio_control (reload / reset).",
   "Любое письмо открывайте сами: retkit_open_mail (brand, mail, page constructor|code) — в открытой у человека вкладке, без его кликов.",
   "Состояние студии — retkit_studio_status (первым): что открыто, есть ли несохранённые правки, не нужна ли человеку F5 после деплоя.",
-  "Пакет в конструкторе (мастер на холсте + папка писем, перетащил человек): retkit_batch_tabs → по каждому письму retkit_batch_open → retkit_read_canvas / retkit_canvas_batch (тексты, ссылки кнопок) → retkit_see_email → 🔴 исправить; ZIP и «→ UCC» — кнопки человека. Пакет однотипных писем в базе (эталон + папки с текстами локалей): retkit_batch_plan → «да» человека → retkit_batch_build → retkit_batch_status; локалей не хватает — переведите сами и пришлите пакет заново. Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
+  "Пакет в конструкторе (мастер на холсте + папка писем, перетащил человек): retkit_batch_tabs → по каждому письму retkit_batch_open → retkit_read_canvas / retkit_canvas_batch (тексты, ссылки кнопок), retkit_batch_locale (тексты и темы локалей: пропал/лишний блок, числа) → retkit_see_email → 🔴 исправить; ZIP и «→ UCC» — кнопки человека. Пакет однотипных писем в базе (эталон + папки с текстами локалей): retkit_batch_plan → «да» человека → retkit_batch_build → retkit_batch_status; локалей не хватает — переведите сами и пришлите пакет заново. Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
   "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
@@ -1513,6 +1513,28 @@ server.registerTool(
   },
   async () => {
     const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "fix_order" } });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
+  "retkit_batch_locale",
+  {
+    title: "Пакет: тексты локали открытого письма",
+    description:
+      "Открытое письмо пакета (retkit_batch_open): без locale — все локали с темами; с locale — её тексты и эталон; " +
+      "с blocks и/или subject — записать локаль ЦЕЛИКОМ (порядок блоков как в эталоне: пропал блок — допишите, лишний — уберите). " +
+      "Правка видна у человека сразу, точки на вкладках пересчитываются.",
+    inputSchema: {
+      locale: z.string().optional().describe("Код локали: pt, fr, es…"),
+      blocks: z.array(z.string()).optional().describe("Все тексты локали по порядку эталона."),
+      subject: z.string().optional().describe("Тема письма для этой локали."),
+    },
+    annotations: { openWorldHint: false },
+  },
+  async ({ locale, blocks, subject }) => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "locale", locale, blocks, subject } });
     if (data?.ok === false) throw new Error(data.error);
     return asText(data.result);
   }
