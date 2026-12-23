@@ -125,6 +125,21 @@ export function registerAgentRoutes(router, deps) {
     rawSendJson(response, entry.status || 200, entry.body);
   });
 
+  /**
+   * Пакет писем в конструкторе (мастер + папка писем): список писем с проверками
+   * и открытие нужного письма во вкладке человека.
+   */
+  post("/api/agent/constructor-batch", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const action = body?.action === "open" ? "open" : "list";
+      const reply = await callRelay(request.retkitActor?.token || "", "batch", { action, item: body?.item }, { channel: "constructor", timeoutMs: 20_000 });
+      sendJson(response, 200, reply);
+    } catch (error) {
+      sendJson(response, 500, { ok: false, error: error.message });
+    }
+  });
+
   router.get("/api/agent/tools", (request, response) => {
     sendJson(response, 200, {
       ok: true,

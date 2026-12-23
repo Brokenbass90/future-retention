@@ -20,7 +20,7 @@
  * Ошибки бросаются с кодом — сервер превращает код в понятный HTTP-статус, а
  * не в безликую пятисотку.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { cp, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -89,6 +89,11 @@ export function emailBaseRoot(repoRoot) {
  * Раньше каждый вызывающий собирал `app/templates/blocks/header.pug` сам, и
  * расхождения вылезали молча. Теперь структура описана один раз здесь.
  */
+/** Папка текстов локалей базы: vendor/data/<локаль>/<namespace>.json. */
+export function localeDataDir(repoRoot) {
+  return path.join(emailBaseRoot(repoRoot), "vendor", "data");
+}
+
 export function mailPaths(repoRoot, brand, mail) {
   const safeBrand = safeSegment(brand);
   const folder = mailFolderName(mail);
@@ -275,9 +280,65 @@ export async function trashMail(repoRoot, { brand, mail, actor, readOnly, now = 
   }
   await mkdir(paths.trashRoot, { recursive: true });
   const trashDest = path.join(paths.trashRoot, `${paths.mail}__${now}`);
+  const own = ownNamespaces(paths);
   await rename(paths.mailRoot, trashDest);
   if (existsSync(paths.distRoot)) {
     await rename(paths.distRoot, `${trashDest}__dist`).catch(() => {});
   }
-  return { paths, trashDest };
+  // Локали письма уходят в корзину вместе с ним — если их набор не нужен другому письму.
+  const locales = await trashOwnLocales(paths.base, own, `${trashDest}__locales`);
+  return { paths, trashDest, locales };
+}
+
+const TOKEN_NS_RE = /\$\{\{\s*([A-Za-z0-9_-]+)\.block_\d+\s*\}\}\$/g;
+const TEMPLATE_FILE_RE = /\.(?:pug|jade|html)$/i;
+
+function templateFiles(dir, out = [], depth = 0) {
+  if (depth > 6 || !existsSync(dir)) return out;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "node_modules" || entry.name === "dist" || entry.name.startsWith(".")) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) templateFiles(full, out, depth + 1);
+    else if (TEMPLATE_FILE_RE.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function namespacesInDir(dir) {
+  const found = new Set();
+  for (const file of templateFiles(dir)) {
+    try { for (const m of String(readFileSync(file, "utf8")).matchAll(TOKEN_NS_RE)) found.add(m[1]); } catch { /* нечитаемый файл — пропускаем */ }
+  }
+  return found;
+}
+
+/** Наборы локалей, которые использует письмо (встроенные вроде футера — общие, их не считаем). */
+function ownNamespaces(paths) {
+  const used = namespacesInDir(path.join(paths.mailRoot, "app"));
+  for (const ns of [...used]) if (/^footer/i.test(ns)) used.delete(ns);
+  return used;
+}
+
+/** Переносит vendor/data/<локаль>/<ns>.json в корзину, если ns не встречается ни в одном другом письме базы. */
+async function trashOwnLocales(base, namespaces, dest) {
+  if (!namespaces.size) return [];
+  const stillUsed = new Set();
+  for (const brand of readdirSync(base, { withFileTypes: true })) {
+    if (!brand.isDirectory() || /^(dist|vendor|node_modules|tools|docs|mail|_trash|_archive|_legacy)$/.test(brand.name) || brand.name.startsWith(".")) continue;
+    for (const ns of namespacesInDir(path.join(base, brand.name))) if (namespaces.has(ns)) stillUsed.add(ns);
+  }
+  const dataDir = path.join(base, "vendor", "data");
+  const moved = [];
+  if (!existsSync(dataDir)) return moved;
+  for (const locale of readdirSync(dataDir)) {
+    for (const ns of namespaces) {
+      if (stillUsed.has(ns)) continue;
+      const file = path.join(dataDir, locale, `${ns}.json`);
+      if (!existsSync(file)) continue;
+      await mkdir(path.join(dest, locale), { recursive: true });
+      await rename(file, path.join(dest, locale, `${ns}.json`)).catch(() => {});
+      moved.push(`${locale}/${ns}`);
+    }
+  }
+  return moved;
 }

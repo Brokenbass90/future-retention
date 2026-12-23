@@ -280,7 +280,7 @@ const SERVER_INSTRUCTIONS = [
   "Вкладка зависла или устарела после деплоя — retkit_studio_control (reload / reset).",
   "Любое письмо открывайте сами: retkit_open_mail (brand, mail, page constructor|code) — в открытой у человека вкладке, без его кликов.",
   "Состояние студии — retkit_studio_status (первым): что открыто, есть ли несохранённые правки, не нужна ли человеку F5 после деплоя.",
-  "Пакет однотипных писем (эталон + папки с текстами локалей): retkit_batch_plan → «да» человека → retkit_batch_build → retkit_batch_status; локалей не хватает — переведите сами и пришлите пакет заново. Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
+  "Пакет в конструкторе (мастер на холсте + папка писем, перетащил человек): retkit_batch_tabs → по каждому письму retkit_batch_open → retkit_read_canvas / retkit_canvas_batch (тексты, ссылки кнопок) → retkit_see_email → 🔴 исправить; ZIP и «→ UCC» — кнопки человека. Пакет однотипных писем в базе (эталон + папки с текстами локалей): retkit_batch_plan → «да» человека → retkit_batch_build → retkit_batch_status; локалей не хватает — переведите сами и пришлите пакет заново. Спек письма: задача без деталей — retkit_spec_template человеку; заполненное — retkit_check_spec (❔ и 🔴 спросить одним сообщением). Макет из Figma — retkit_figma_design (картинка + секции + подбор блоков). Тексты — retkit_check_texts (длины по роли, комплаенс, числа в переводе, «+%/упали»); холст — retkit_check_canvas_ready (поле fit: влезает ли текст, кнопка без ссылки, картинка без alt). 🔴 исправлять до показа человеку.",
   "Письмо по картинке от человека: разберите картинку на секции → retkit_find_blocks_by_look / retkit_block_preview → соберите холст через retkit_canvas_batch (тексты — с картинки) → retkit_see_email и сравните с картинкой → retkit_canvas_images и попросите у человека ссылки на недостающие картинки. Save mail нажимает человек.",
   "",
   "Письма UCC (CRM-админка, INT/PROD) — только чтение через RetKit UCC Export: ucc_status (первым) → ucc_list_templates / ucc_read_email → ucc_check_placeholders (проверка плейсхолдеров всех локалей) → ucc_preview_text (как прочитается с тестовыми или пустыми значениями). В UCC ничего не меняйте и не сохраняйте — исправляет человек.",
@@ -1431,6 +1431,39 @@ const batchInput = {
   files: z.array(z.object({ path: z.string(), text: z.string() })).optional().describe("Или файлы как есть: [{ path: 'Pack/Password reset/en.txt', text }] — «Subject: …» и блоки {{ … }}."),
   overwrite: z.boolean().optional().describe("Пересобрать письма, которые уже есть в базе (по прямому «да» человека)."),
 };
+
+server.registerTool(
+  "retkit_batch_tabs",
+  {
+    title: "Пакет в конструкторе: письма",
+    description:
+      "Пакет писем на мастере в конструкторе (человек перетащил папку с папками писем): по каждому письму — локали, " +
+      "тексты эталона с ролями (title/greeting/text/button/highlight), темы, замечания раскладки, проверка локалей и текста. " +
+      "Открытое письмо помечено open. Дальше: retkit_batch_open → retkit_read_canvas / правки холста → retkit_see_email.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  async () => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "list" } });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
+  "retkit_batch_open",
+  {
+    title: "Пакет в конструкторе: открыть письмо",
+    description: "Открыть письмо пакета во вкладке конструктора человека (по slug или номеру из retkit_batch_tabs). Холст, локали и тема станут этого письма — правьте их обычными инструментами холста.",
+    inputSchema: { item: z.union([z.string(), z.number().int()]).describe("slug письма (welcome) или номер из retkit_batch_tabs") },
+    annotations: { openWorldHint: false },
+  },
+  async ({ item }) => {
+    const data = await studioFetch("/api/agent/constructor-batch", { method: "POST", body: { action: "open", item } });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
 
 server.registerTool(
   "retkit_batch_plan",

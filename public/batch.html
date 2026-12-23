@@ -61,6 +61,7 @@
     <button id="runBtn" disabled>Собрать</button>
     <label class="tog"><input type="checkbox" id="overwrite"> пересобрать письма, которые уже есть в базе</label>
     <button class="sec" id="zipBtn" disabled>⬇ ZIP всех писем</button>
+    <button class="sec" id="delBtn" disabled title="Собранные письма пакета и их локали — в корзину базы">🗑 Удалить собранные</button>
   </div>
   <div class="st" id="st">Выберите бренд, эталон и папку.</div>
   <div class="grid" id="grid"></div>
@@ -227,7 +228,23 @@
       grid.append(el('div', { class: 'card ' + v }, el('h3', {}, mark + ' ' + r.name), el('div', { class: 'sub' }, r.mail), locs, lines.length ? el('pre', {}, lines.join('\n')) : '', acts));
     }
     $('zipBtn').disabled = !res.results.some((r) => r.built);
+    $('delBtn').disabled = !res.results.some((r) => r.built);
   }
+
+  $('delBtn').onclick = async () => {
+    if (!lastResult) return;
+    const mails = lastResult.results.filter((r) => r.built).map((r) => r.mail);
+    if (!confirm(`Удалить ${mails.length} собранных писем и их локали? Они уйдут в корзину базы (email-base/_trash).`)) return;
+    $('delBtn').disabled = true;
+    const data = await api('/api/batch-mail/delete', { brand: $('brand').value, mails });
+    const done = (data.results || []).filter((r) => r.ok);
+    const failed = (data.results || []).filter((r) => !r.ok);
+    status(`Удалено писем: ${done.length}, наборов локалей: ${done.reduce((n, r) => n + r.locales, 0)}` + (failed.length ? `\n✕ Не удалось: ${failed.map((r) => `${r.mail} — ${r.error}`).join('; ')}` : ''));
+    lastResult = null;
+    $('grid').textContent = '';
+    $('zipBtn').disabled = true;
+    await loadMails();
+  };
 
   async function preview(brand, mail, locale) {
     const data = await api(`/api/batch-mail/html?brand=${encodeURIComponent(brand)}&mail=${encodeURIComponent(mail)}&locale=${encodeURIComponent(locale)}&pretty=0`);

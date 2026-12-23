@@ -14,7 +14,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { parseBatchFiles, planBatch, runBatch, formatBatch } from "../batch-mail.js";
-import { mailPaths } from "../mail-store.js";
+import { mailPaths, trashMail, mailStoreStatus } from "../mail-store.js";
 
 const JOBS = new Map();
 const KEEP_MS = 60 * 60 * 1000;
@@ -87,6 +87,28 @@ export function registerBatchMailRoutes(router, { repoRoot, sendJson, readReques
     if (!job.done) { sendJson(response, 200, { ok: true, done: false, progress: job.progress }); return; }
     if (job.error) { sendJson(response, 200, { ok: false, done: true, error: job.error }); return; }
     sendJson(response, 200, { ok: true, done: true, result: job.result, report: formatBatch(job.result) });
+  });
+
+  /** Удалить собранные письма пакета: письма и их локали уходят в корзину (email-base/_trash). */
+  router.post("/api/batch-mail/delete", async (request, response) => {
+    try {
+      if (isReadOnly()) { sendJson(response, 403, { ok: false, error: "студия в режиме только чтения" }); return; }
+      const body = await readRequestBody(request);
+      const mails = (Array.isArray(body?.mails) ? body.mails : []).map(String).filter(Boolean).slice(0, 200);
+      if (!mails.length) { sendJson(response, 400, { ok: false, error: "нет писем" }); return; }
+      const results = [];
+      for (const mail of mails) {
+        try {
+          const r = await trashMail(repoRoot, { brand: body?.brand, mail, actor: request.retkitActor || null, readOnly: isReadOnly() });
+          results.push({ mail, ok: true, locales: r.locales?.length || 0 });
+        } catch (error) {
+          results.push({ mail, ok: false, error: error.message, status: mailStoreStatus(error) });
+        }
+      }
+      sendJson(response, 200, { ok: results.every((r) => r.ok), results });
+    } catch (error) {
+      sendJson(response, 400, { ok: false, error: error.message });
+    }
   });
 
   router.get("/api/batch-mail/html", async (request, response) => {

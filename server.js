@@ -19414,12 +19414,12 @@ const server = http.createServer(async (request, response) => {
     if (request.method === "POST" && request.url === "/api/wb/email-delete") {
       const { brand = "", mail = "" } = await readRequestBody(request);
       try {
-        const { paths } = await trashMail(__dirname, {
+        const { paths, locales } = await trashMail(__dirname, {
           brand, mail,
           actor: request.retkitActor,
           readOnly: studioRuntimeFlags.readOnly,
         });
-        sendJson(response, 200, { ok: true, note: "moved to _trash/" + paths.brand });
+        sendJson(response, 200, { ok: true, note: "moved to _trash/" + paths.brand, locales: locales?.length || 0 });
       } catch (e) {
         sendJson(response, mailStoreStatus(e), { ok: false, error: e.message, code: e.code });
       }

@@ -315,6 +315,64 @@
     render();
   }
 
+  /** Удалить пакет целиком: все письма и их локали. Мастер возвращается на холст. */
+  function deleteBatch() {
+    if (!batch) return;
+    const master = batch.master;
+    const masterCanvas = batch.masterCanvas;
+    batch = null; saveBatch();
+    data = null; active = 'original'; lint = null; save();
+    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas);
+    if (master) host?.onBatchSwitch?.({ slug: master, master: true });
+    render(); host?.onChange?.();
+  }
+
+  /** Убрать одно письмо из пакета (с его локалями). Последнее — удаляет пакет. */
+  function removeItem(i) {
+    if (!batch || !batch.items[i]) return;
+    if (batch.items.length === 1) { deleteBatch(); return; }
+    const wasCurrent = i === batch.current;
+    if (!wasCurrent && data) batch.items[batch.current].data = clone(data);
+    if (!wasCurrent && batch.items[batch.current].canvas && host?.getCanvas) batch.items[batch.current].canvas = host.getCanvas();
+    batch.items.splice(i, 1);
+    if (wasCurrent) {
+      batch.current = Math.min(i, batch.items.length - 1);
+      data = clone(batch.items[batch.current].data);
+      if (batch.items[batch.current].canvas && host?.setCanvas) host.setCanvas(batch.items[batch.current].canvas);
+      host?.onBatchSwitch?.(batch.items[batch.current]);
+    } else if (i < batch.current) batch.current -= 1;
+    save(); saveBatch(); relint(); render(); host?.onChange?.();
+  }
+
+  /**
+   * Сводка пакета для агента: по каждому письму — локали, роли текстов, замечания
+   * раскладки, проверка локалей (язык, пропуски) и текста (длины, числа, комплаенс).
+   */
+  function batchReport() {
+    if (!batch) return null;
+    if (data) batch.items[batch.current].data = clone(data);
+    const LL = root.RetKitLocaleLint; const TQ = root.RetKitTextQuality;
+    return {
+      ns: batch.ns, master: batch.master, current: batch.current,
+      items: batch.items.map((it, i) => {
+        const loc = it.data.locales;
+        const ll = LL && Object.keys(loc).length > 1 ? LL.lint({ locales: loc, refCode: it.data.ref }) : null;
+        const tq = TQ ? TQ.checkLocales({ locales: loc, refCode: it.data.ref }) : null;
+        const subj = TQ ? TQ.checkItems(it.data.order.map((c) => ({ id: c, role: 'subject', locale: c, text: it.data.subjects?.[c] || '' }))) : null;
+        return {
+          index: i, title: it.title, slug: it.slug, open: i === batch.current,
+          locales: it.data.order, ref: it.data.ref,
+          texts: (it.data.locales[it.data.ref] || []).map((t, n) => `block_${String(n).padStart(2, '0')} [${it.roles?.[n] || '?'}]: ${String(t).slice(0, 120)}`),
+          subjects: it.data.subjects || {},
+          problems: it.problems || [], notes: it.notes || [],
+          localeLint: ll ? (LL.format(ll, { detail: 'errors' }) || ll.summary) : 'одна локаль',
+          textCheck: tq && TQ ? TQ.format(tq, { detail: 'all', limit: 12 }) : '',
+          subjectCheck: subj && TQ ? TQ.format(subj, { detail: 'all', limit: 6 }) : '',
+        };
+      }),
+    };
+  }
+
   /** ZIP всего пакета: <письмо>/<локаль>/index.html + subjects.csv. */
   async function exportBatchZip() {
     if (!batch || !host?.buildHtml) return;
@@ -534,20 +592,30 @@
         const roles = it.roles ? `\nТексты: ${it.roles.map((r, n) => `${String(n).padStart(2, '0')} ${r}`).join(' · ')}` : '';
         const tip = [...it.problems, ...notes].join('\n') || `${it.title}: ${it.data.order.join(', ')}${roles}`;
         const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : notes.length ? '<i class="c-loc-dot warn"></i>' : '';
-        return `<button type="button" class="c-loc-tab${i === batch.current ? ' active' : ''}" data-batch="${i}" title="${esc(tip)}">${esc(it.title)}${dot}</button>`;
+        const del = i === batch.current ? `<span class="c-loc-edit" data-batch-del="${i}" title="Убрать письмо «${esc(it.title)}» из пакета (вместе с его локалями)">×</span>` : '';
+        return `<button type="button" class="c-loc-tab${i === batch.current ? ' active' : ''}" data-batch="${i}" title="${esc(tip)}">${esc(it.title)}${dot}${del}</button>`;
       }).join('');
       const row = document.createElement('div');
       row.className = 'c-batch-row';
       row.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px';
       row.innerHTML = `<b style="font-size:12px;white-space:nowrap">📦 Пакет · ${batch.items.length}</b><div class="c-loc-tabs" style="flex-wrap:wrap">${tabs}</div>
         <button type="button" class="c-loc-btn" data-act="batch-zip" title="Все письма пакета на всех локалях + subjects.csv">⬇ ZIP пакета</button>
-        <button type="button" class="c-loc-btn" data-act="batch-close" title="Закрыть пакет (мастер на холсте остаётся)">✕</button>`;
+        <button type="button" class="c-loc-btn" data-act="batch-close" title="Удалить пакет: все письма и их локали. Мастер останется на холсте">🗑 Удалить пакет</button>`;
       bar.style.flexWrap = 'wrap';
       bar.prepend(row);
-      row.querySelectorAll('[data-batch]').forEach((el) => el.addEventListener('click', () => switchItem(Number(el.dataset.batch))));
+      row.querySelectorAll('[data-batch]').forEach((el) => el.addEventListener('click', (event) => {
+        const del = event.target.closest('[data-batch-del]');
+        if (del) {
+          event.stopPropagation();
+          const it = batch.items[Number(del.dataset.batchDel)];
+          if (it && confirm(`Убрать письмо «${it.title}» из пакета? Его локали тоже удалятся.`)) removeItem(Number(del.dataset.batchDel));
+          return;
+        }
+        switchItem(Number(el.dataset.batch));
+      }));
       row.querySelector('[data-act="batch-zip"]')?.addEventListener('click', () => exportBatchZip());
       row.querySelector('[data-act="batch-close"]')?.addEventListener('click', () => {
-        if (confirm('Закрыть пакет? Мастер на холсте и тексты открытого письма останутся.')) closeBatch();
+        if (confirm(`Удалить пакет: ${batch.items.length} писем и все их локали? Мастер останется на холсте.`)) deleteBatch();
       });
     }
     bar.querySelectorAll('[data-loc]').forEach((el) => el.addEventListener('click', (event) => {
@@ -1011,7 +1079,7 @@
   }
 
   root.RetKitConstructorLocales = {
-    mount, render, importFiles, importDropped, switchItem, closeBatch, exportBatchZip, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
+    mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
     markTokens, tokenIndex, setLocaleString, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },

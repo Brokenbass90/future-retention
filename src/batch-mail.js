@@ -25,7 +25,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
-import { copyMail, mailPaths, mailExists, emailBaseRoot } from "./mail-store.js";
+import { copyMail, mailPaths, mailExists, localeDataDir } from "./mail-store.js";
 import { validateHtml } from "./html-validate.js";
 import "../public/locale-lint-data.js";
 import "../public/locale-lint.js";
@@ -155,7 +155,7 @@ export function masterInfo(repoRoot, brand, master) {
   const count = sorted[sorted.length - 1] + 1;
   const gaps = [];
   for (let i = 0; i < count; i += 1) if (!indexes.has(i)) gaps.push(i);
-  const dataDir = path.join(emailBaseRoot(repoRoot), "vendor", "data");
+  const dataDir = localeDataDir(repoRoot);
   const sample = {};
   try {
     const en = JSON.parse(readFileSync(path.join(dataDir, "en", `${ns}.json`), "utf8"));
@@ -172,7 +172,7 @@ export function planBatch({ repoRoot, brand, master, locales, items, overwrite =
   const info = masterInfo(repoRoot, brand, master);
   const wanted = (Array.isArray(locales) ? locales : []).map(String).filter((l) => LOCALE_RE.test(l));
   if (!wanted.length) throw new Error("нужен список локалей, например [en, es, pt]");
-  const dataDir = path.join(emailBaseRoot(repoRoot), "vendor", "data");
+  const dataDir = localeDataDir(repoRoot);
   const seen = new Set();
   const planned = (items || []).map((item) => {
     const slug = mailSlug(item.slug || item.name);
@@ -266,7 +266,7 @@ export function reviewBuilt({ item, locales, htmlByLocale }) {
 export async function runBatch({ repoRoot, brand, master, locales, items, overwrite = false, actor = null, readOnly = false, build, onProgress = () => {} }) {
   const plan = planBatch({ repoRoot, brand, master, locales, items, overwrite });
   const info = plan.master;
-  const dataDir = path.join(emailBaseRoot(repoRoot), "vendor", "data");
+  const dataDir = localeDataDir(repoRoot);
   const results = [];
   for (const [index, p] of plan.items.entries()) {
     const item = items.find((it) => mailSlug(it.slug || it.name) === p.slug) || items[index];

@@ -5222,6 +5222,21 @@ async function agentRelayLoop() {
               reply = loaded ? { ok: true, result: { opened: "Конструктор", brand: args.brand, mail: args.mail, blocks: state.canvas.length } } : { ok: false, error: "Конструктор не смог загрузить письмо." };
             }
           }
+        } else if (command.tool === "batch") {
+          // Пакет писем на мастере: агент видит все письма и открывает нужное сам.
+          const api = window.RetKitConstructorLocales;
+          const args = command.args || {};
+          if (!api?.batch) reply = { ok: false, error: "Пакета нет: человек перетаскивает папку с папками писем на конструктор (мастер на холсте)." };
+          else if (args.action === "open") {
+            const items = api.batch.items;
+            const i = Number.isInteger(args.item) ? args.item : items.findIndex((it) => it.slug === String(args.item) || it.title === String(args.item));
+            if (i < 0 || !items[i]) reply = { ok: false, error: `Письма «${args.item}» в пакете нет. Есть: ${items.map((it) => it.slug).join(", ")}` };
+            else {
+              api.switchItem(i);
+              await waitForLivePreview(15000);
+              reply = { ok: true, result: { opened: items[i].slug, index: i, mailName: $("mailName")?.value?.trim() || "", blocks: state.canvas.length } };
+            }
+          } else reply = { ok: true, result: api.batchReport() };
         } else if (command.tool === "to_code") {
           if (!state.canvas.length) reply = { ok: false, error: "Холст пуст — переносить в код нечего." };
           else { reply = { ok: true, result: { started: true, mailName: $("mailName")?.value?.trim() || "" } }; setTimeout(transferToCode, 60); }
