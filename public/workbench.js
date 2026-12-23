@@ -13333,6 +13333,18 @@ async function agentPlaceholderize({ namespace = '', refLocale = 'en' } = {}) {
     return { mode: 'html', name: fileName(), locales: rawCodes().map(toUcc) };
   }
 
+  /** Тема локали — из её txt («Subject:/Assunto:/Тема: …»; поле SUBJECT в «Коде» правит эту строку). */
+  function localeSubject(code) {
+    const c = String(code || '').toLowerCase();
+    for (const ns of state.namespaces || []) {
+      if (ns.builtin) continue;
+      const raw = ns.localeRaw?.[c] ?? ns.localeRaw?.[code];
+      const subject = subjectFromTxt(raw);
+      if (subject) return subject;
+    }
+    return '';
+  }
+
   async function allLocales() {
     const ctx = state.srcCtx;
     if (ctx) {
@@ -13342,7 +13354,7 @@ async function agentPlaceholderize({ namespace = '', refLocale = 'en' } = {}) {
         const res = await fetch(`/api/wb/code-html?brand=${encodeURIComponent(ctx.brand)}&mail=${encodeURIComponent(ctx.mail)}&locale=${encodeURIComponent(code)}`);
         const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok || typeof data.html !== 'string') throw new Error(`${code}: ${data.error || 'HTML не найден'}`);
-        out.push({ code: toUcc(code), html: data.html });
+        out.push({ code: toUcc(code), html: data.html, subject: localeSubject(code) });
       }
       return { name: ctx.mail || '', locales: out };
     }
@@ -13361,14 +13373,7 @@ async function agentPlaceholderize({ namespace = '', refLocale = 'en' } = {}) {
       }
       if (brand) html = applyBrandTokens(html, brand);
       if (isRtlLocale(code)) html = applyRtl(html, { lang: String(code).toLowerCase().split(/[_-]/)[0] });
-      // Тема — из txt локали («Subject:/Assunto:/Тема: …» первой строкой).
-      let subject = '';
-      for (const ns of state.namespaces || []) {
-        if (ns.builtin) continue;
-        subject = subjectFromTxt(ns.localeRaw?.[code]);
-        if (subject) break;
-      }
-      out.push({ code: toUcc(code), html, subject });
+      out.push({ code: toUcc(code), html, subject: localeSubject(code) });
     }
     return { name: fileName(), locales: out };
   }
