@@ -6,6 +6,9 @@
  *   POST /api/inbox/tests               → { subject, html, clients[], label } — создать тест одной локали
  *   GET  /api/inbox/tests               → история тестов аккаунта
  *   GET  /api/inbox/tests/<id>          → статус и скриншоты по клиентам
+ *   POST /api/inbox/analyze             → { html } — проверка кода по клиентам (Mailgun Code Analysis), ждёт итог до ~40 с
+ *   GET  /api/inbox/analyze/<id>        → итог проверки кода (если не дождались)
+ *   POST /api/inbox/client-support      → { html } — офлайн-проверка по базе caniemail.com (бесплатно, мгновенно)
  *   GET  /api/inbox/shot?u=<url>        → скриншот через студию, если прямую ссылку браузер не открывает
  *   GET  /api/inbox/extension           → последняя версия расширения RetKit UCC Export: сборка на диске, иначе GitHub (main)
  *   GET  /api/inbox/extension/retkit-ucc-export.user.js → её установка в Tampermonkey одним кликом (до пуша)
@@ -20,6 +23,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inboxConfig, createMailgunInspect, createMockInspect, createSpendGuard, InboxTestError } from '../inbox-test.js';
+import { clientSupport } from '../client-support.js';
 
 const SHOT_HOSTS = /(^|\.)(mailgun\.net|mailgun\.com|emailonacid\.com|amazonaws\.com|cloudfront\.net)$/i;
 
@@ -138,6 +142,40 @@ export function registerInboxRoutes(router, { sendJson, readRequestBody, env = p
       const id = decodeURIComponent(String(tail || '').split('/')[0]);
       if (!/^\w[\w.:-]{0,119}$/.test(id) || id.includes('..')) throw new InboxTestError('Неверный id теста');
       sendJson(response, 200, { ok: true, test: await getProvider(request).test(id) });
+    } catch (error) { fail(response, error); }
+  });
+
+  // Совместимость кода с почтовыми клиентами — офлайн (caniemail) и глубокая (Mailgun Code Analysis).
+  router.post('/api/inbox/client-support', async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const html = String(body?.html || '');
+      if (!html.trim()) throw new InboxTestError('Пустой HTML');
+      sendJson(response, 200, { ok: true, report: clientSupport(html) });
+    } catch (error) { fail(response, error); }
+  });
+  router.post('/api/inbox/analyze', async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const html = String(body?.html || '');
+      if (!html.trim()) throw new InboxTestError('Пустой HTML');
+      if (!cfg(request).configured) throw new InboxTestError('Mailgun не подключён: ключ — в окне «📨 Инбокс-тест» (или MAILGUN_API_KEY в настройках студии)', 503, 'not_configured');
+      const provider = getProvider(request);
+      const id = await provider.analyzeCreate(html);
+      const until = Date.now() + (Number(body?.waitMs) >= 0 ? Math.min(Number(body.waitMs), 40_000) : 40_000);
+      let result = await provider.analyzeResult(id).catch(() => null);
+      while ((!result || !result.finished) && !result?.failed && Date.now() < until) {
+        await new Promise((r) => setTimeout(r, 2000));
+        result = await provider.analyzeResult(id).catch(() => result);
+      }
+      sendJson(response, 200, { ok: true, analysis: result || { id, status: 'processing', finished: false, features: [] } });
+    } catch (error) { fail(response, error); }
+  });
+  router.prefix('GET', '/api/inbox/analyze/', async (request, response, { tail }) => {
+    try {
+      const id = decodeURIComponent(String(tail || '').split('/')[0]);
+      if (!/^\w[\w.:-]{0,119}$/.test(id)) throw new InboxTestError('Неверный id проверки');
+      sendJson(response, 200, { ok: true, analysis: await getProvider(request).analyzeResult(id) });
     } catch (error) { fail(response, error); }
   });
 

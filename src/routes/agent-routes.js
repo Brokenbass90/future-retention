@@ -44,7 +44,7 @@ const NEEDS_OPEN_MAIL = new Set([
   "read_open_html", "list_namespaces", "get_namespace_blocks", "analyze_email", "align_locales_to_reference",
   "compare_locales", "lint_locales", "placeholderize_html", "fix_locale_txt", "translate_locale_txt", "find_across_locales",
   "replace_across_locales", "find_in_html", "replace_in_html", "create_locale", "normalize_locale_conventions",
-  "delete_locale", "edit_locale_block", "set_locale_blocks", "validate_html", "list_email_sections",
+  "delete_locale", "edit_locale_block", "set_locale_blocks", "validate_html", "client_support", "list_email_sections",
   "insert_block", "remove_block", "see_email", "list_mail_files", "read_mail_file", "write_mail_file",
 ]);
 

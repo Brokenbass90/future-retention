@@ -33,6 +33,8 @@ import { analyzeLocaleAgainstHtml } from "./locale-analyze.js";
 import { compareLocales } from "./locale-cross-check.js";
 import { listHtmlSections, insertHtml, removeHtml } from "./html-blocks.js";
 import { validateHtml } from "./html-validate.js";
+import { clientSupport, formatClientSupport } from "./client-support.js";
+import { inboxConfig, createMailgunInspect } from "./inbox-test.js";
 import path from "node:path";
 // Shared smart find/replace (same file the Workbench ⌘F strip and RetKit for
 // MoEngage use): & == &amp;, image-by-file-name mode, built-ins never change.
@@ -666,6 +668,17 @@ export const TOOL_DEFINITIONS = [
       "Heuristic and instant (offline). Call it AFTER an HTML edit to confirm nothing " +
       "broke, or when the user reports rendering glitches / 'съехало'.",
     parameters: { type: "object", additionalProperties: false, properties: {}, required: [] },
+  },
+  {
+    type: "function",
+    name: "client_support",
+    description:
+      "How the OPEN email's HTML/CSS is supported by email clients. Offline (instant, free): caniemail.com data, " +
+      "48 clients — 🔴 a layout-breaking feature (flex, grid, gap, position:absolute, SVG, webp, background-image, CSS vars…) " +
+      "fails in a major client (Gmail, Apple Mail, Outlook.com/iOS/Android, Yahoo, Samsung); 🟡 fails in Outlook Windows " +
+      "or partially in major; ℹ️ harmless/minor. deep=true adds Mailgun Code Analysis (all client versions, code lines; " +
+      "needs MAILGUN_API_KEY on the studio). Call after layout edits and before handing over the email.",
+    parameters: { type: "object", additionalProperties: false, properties: { deep: { type: "boolean" } }, required: [] },
   },
   {
     type: "function",
@@ -2075,6 +2088,28 @@ export const TOOL_HANDLERS = {
     if (!html) return { error: "no HTML open in the editor" };
     const r = validateHtml(html);
     return { ok: r.ok, count: r.count, issues: r.issues.slice(0, 40), issuesTruncated: r.count > 40 ? r.count - 40 : 0 };
+  },
+
+  async client_support(args, ctx) {
+    const html = String(ctx.modifiedHtml || ctx.html || "");
+    if (!html) return { error: "no HTML open in the editor" };
+    const r = clientSupport(html);
+    const out = { summary: formatClientSupport(r, { limit: 15 }), errors: r.errors, warnings: r.warnings,
+      features: r.features.filter((f) => f.level !== "info").slice(0, 20).map((f) => ({ level: f.level, title: f.title, line: f.line, notWorking: f.majorNone.length ? f.majorNone : f.none.slice(0, 10), partial: f.partial.slice(0, 6), harmless: f.progressive })) };
+    if (args?.deep) {
+      const c = inboxConfig(process.env);
+      if (!c.apiKey) return { ...out, deep: { error: "MAILGUN_API_KEY не задан на сервере студии — глубокая проверка из окна «📨 Инбокс-тест» с ключом человека" } };
+      try {
+        const mg = createMailgunInspect({ apiKey: c.apiKey, region: c.region });
+        const id = await mg.analyzeCreate(html);
+        let a = null;
+        for (let i = 0; i < 12; i += 1) { a = await mg.analyzeResult(id).catch(() => a); if (a?.finished || a?.failed) break; await new Promise((res) => setTimeout(res, 2000)); }
+        out.deep = a?.finished
+          ? { features: a.features.filter((f) => f.none.length || f.partial.length).slice(0, 25).map((f) => ({ name: f.name, lines: f.lines.slice(0, 4), notWorking: f.none.slice(0, 10), partial: f.partial.slice(0, 6), note: f.notes[0] || "" })) }
+          : { pending: true, id, note: "Mailgun ещё считает — повторите позже" };
+      } catch (error) { out.deep = { error: error.message }; }
+    }
+    return out;
   },
 
   async list_email_sections(_args, ctx) {

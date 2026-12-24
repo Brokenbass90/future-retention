@@ -5898,7 +5898,67 @@ function runHtmlAudit() {
     out += '</div>';
   }
 
+  out += '<div id="clientSupportBox" style="margin-top:12px;border-top:1px solid var(--border);padding-top:10px"><div class="panel-empty">📬 Почтовые клиенты: проверяю…</div></div>';
   r.validateResults.innerHTML = out;
+  renderClientSupport(html);
+}
+
+// ─── 📬 Почтовые клиенты: офлайн (caniemail, 48 клиентов) + глубже через Mailgun Code Analysis ───
+function mailgunHeaders() {
+  try { const a = JSON.parse(localStorage.getItem('retkit.mailgun') || 'null'); return a?.key ? { 'X-Mailgun-Key': a.key, 'X-Mailgun-Region': a.region || 'us' } : {}; } catch { return {}; }
+}
+function clientSupportJump(line) {
+  if (!cm || !line) return;
+  try { cm.setCursor({ line: Number(line) - 1, ch: 0 }); cm.scrollIntoView({ line: Number(line) - 1, ch: 0 }, 120); cm.focus(); } catch { /* не критично */ }
+}
+async function renderClientSupport(html) {
+  const box = document.getElementById('clientSupportBox');
+  if (!box) return;
+  const icon = { error: '❌', warn: '⚠️', info: 'ℹ️' };
+  try {
+    const res = await fetch('/api/inbox/client-support', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    const rep = data.report;
+    const main = rep.features.filter((f) => f.level !== 'info');
+    const info = rep.features.filter((f) => f.level === 'info');
+    const row = (f) => `<div class="validate-item ${f.level === 'error' ? 'error' : f.level === 'warn' ? 'warn' : 'ok'}"${f.line ? ` data-cs-line="${f.line}" style="cursor:pointer" title="Перейти к строке ${f.line}"` : ''}>
+      <span class="validate-icon">${icon[f.level]}</span>
+      <div class="validate-text"><b>${escapeHtml(f.title)}</b>${f.line ? ` <span style="color:var(--text-3)">стр. ${f.line}</span>` : ''} — не работает: ${escapeHtml((f.majorNone.length ? f.majorNone : f.none).slice(0, 8).join(', ') || '—')}${f.none.length > 8 ? ` и ещё ${f.none.length - 8}` : ''}${f.partial.length ? `<br><span style="color:var(--text-3)">частично: ${escapeHtml(f.partial.slice(0, 6).join(', '))}${f.partial.length > 6 ? '…' : ''}</span>` : ''}${f.progressive ? '<br><span style="color:var(--text-3)">клиент пропускает без вреда / обычно есть запасной вариант</span>' : ''}${f.notes?.length ? `<br><span style="color:var(--text-3)">${escapeHtml(f.notes[0]).slice(0, 220)}</span>` : ''}</div></div>`;
+    box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <b style="font-size:12px">📬 Почтовые клиенты</b><span style="font-size:11px;color:var(--text-2)">${escapeHtml(rep.summary)}</span>
+        <button class="btn-primary-sm" id="csDeepBtn" style="margin-left:auto" title="Mailgun Code Analysis: все клиенты и версии, по строкам кода (нужен ключ Mailgun — окно «📨 Инбокс-тест»)">🔬 Глубже (Mailgun)</button></div>
+      ${main.length ? main.map(row).join('') : '<div class="validate-item ok"><span class="validate-icon">✅</span><div class="validate-text">Во всех крупных клиентах (Gmail, Apple Mail, Outlook, Yahoo, Samsung) код поддерживается</div></div>'}
+      ${info.length ? `<details style="margin-top:6px"><summary style="font-size:11px;color:var(--text-3);cursor:pointer">ℹ️ Ещё ${info.length}: мелкие клиенты или безвредно (${escapeHtml(info.slice(0, 6).map((f) => f.title).join(', '))}…)</summary>${info.map(row).join('')}</details>` : ''}
+      <div id="csDeep"></div>
+      <div style="font-size:10.5px;color:var(--text-3);margin-top:6px">Данные: caniemail.com (${escapeHtml(rep.source)}). Клик по строке — к коду.</div>`;
+    box.querySelectorAll('[data-cs-line]').forEach((el) => el.addEventListener('click', () => clientSupportJump(el.dataset.csLine)));
+    box.querySelector('#csDeepBtn')?.addEventListener('click', () => runMailgunAnalysis(html));
+  } catch (error) {
+    box.innerHTML = `<div class="validate-item warn"><span class="validate-icon">⚠️</span><div class="validate-text">📬 Почтовые клиенты: проверка не удалась — ${escapeHtml(error.message)}</div></div>`;
+  }
+}
+async function runMailgunAnalysis(html) {
+  const out = document.getElementById('csDeep');
+  const btn = document.getElementById('csDeepBtn');
+  if (!out) return;
+  if (btn) { btn.disabled = true; btn.textContent = '🔬 Mailgun проверяет…'; }
+  out.innerHTML = '<div class="panel-empty">Mailgun Code Analysis: до 40 секунд…</div>';
+  try {
+    const res = await fetch('/api/inbox/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json', ...mailgunHeaders() }, body: JSON.stringify({ html }) });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.code === 'not_configured' ? 'Mailgun не подключён — вставьте ключ в окне «📨 Инбокс-тест» (нижняя панель), потом повторите' : (data.error || `HTTP ${res.status}`));
+    const a = data.analysis;
+    if (!a.finished) { out.innerHTML = `<div class="validate-item warn"><span class="validate-icon">⏳</span><div class="validate-text">Mailgun ещё считает (id ${escapeHtml(a.id)}) — нажмите «🔬 Глубже» ещё раз через минуту</div></div>`; return; }
+    const bad = a.features.filter((f) => f.none.length || f.partial.length);
+    out.innerHTML = `<div style="margin-top:8px;font-size:11.5px;font-weight:600">🔬 Mailgun Code Analysis: фич в коде ${a.features.length}, с ограничениями ${bad.length}</div>`
+      + (bad.length ? bad.slice(0, 40).map((f) => `<div class="validate-item ${f.none.length ? 'warn' : 'ok'}"${f.lines[0] ? ` data-cs-line="${f.lines[0]}" style="cursor:pointer"` : ''}><span class="validate-icon">${f.none.length ? '⚠️' : 'ℹ️'}</span><div class="validate-text"><b>${escapeHtml(f.name)}</b>${f.lines.length ? ` <span style="color:var(--text-3)">стр. ${f.lines.slice(0, 4).join(', ')}</span>` : ''}${f.none.length ? ` — не работает: ${escapeHtml(f.none.slice(0, 8).join(', '))}${f.none.length > 8 ? ` и ещё ${f.none.length - 8}` : ''}` : ''}${f.partial.length ? `<br><span style="color:var(--text-3)">частично: ${escapeHtml(f.partial.slice(0, 6).join(', '))}</span>` : ''}${f.notes[0] ? `<br><span style="color:var(--text-3)">${escapeHtml(f.notes[0]).slice(0, 220)}</span>` : ''}</div></div>`).join('') : '<div class="validate-item ok"><span class="validate-icon">✅</span><div class="validate-text">Ограничений не найдено</div></div>');
+    out.querySelectorAll('[data-cs-line]').forEach((el) => el.addEventListener('click', () => clientSupportJump(el.dataset.csLine)));
+  } catch (error) {
+    out.innerHTML = `<div class="validate-item warn"><span class="validate-icon">⚠️</span><div class="validate-text">${escapeHtml(error.message)}</div></div>`;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔬 Глубже (Mailgun)'; }
+  }
 }
 
 // Wire audit button

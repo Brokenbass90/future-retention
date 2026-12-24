@@ -17,6 +17,11 @@
  *   GET  /v2/preview/tests/<id>               → { subject, date, completed[], processing[], bounced[] }
  *   GET  /v1/preview/tests/<id>/results       → { <client id>: { displayname, os, category, screenshots.default, thumbnail, fullthumbnail, status, statusdetails } }
  *   GET  /v2/preview/tests                    → список тестов аккаунта (история)
+ *
+ * Code Analysis (совместимость кода с почтовыми клиентами, без скриншотов):
+ *   POST /v1/inspect/analyze  { html }        → { items: { id } }
+ *   GET  /v1/inspect/analyze/<id>             → { meta: { status }, items: { features: [{ slug, name, category, instances[{line,column}], support: { y|a|n|u: [{ id, notes }] } }] } }
+ *   GET  /v1/inspect/analyze/dictionary       → { lookups: { variants: { <id>: { client, platform, version } }, clients, platforms } }
  */
 
 const BASES = { us: 'https://api.mailgun.net', eu: 'https://api.eu.mailgun.net' };
@@ -64,6 +69,7 @@ export function createMailgunInspect({ apiKey, region = 'us', fetchImpl = global
     }
     return data;
   }
+  let dict = null; // словарь вариантов клиентов (id → клиент, платформа, версия) — один раз
   return {
     name: 'mailgun-inspect',
     async clients() {
@@ -83,11 +89,58 @@ export function createMailgunInspect({ apiKey, region = 'us', fetchImpl = global
       ]);
       return normalizeTest(id, info, results);
     },
+    async analyzeCreate(html) {
+      const data = await call('POST', '/v1/inspect/analyze', { html, charset: 'utf-8' });
+      const id = data?.items?.id || data?.id || data?.items?.[0]?.id;
+      if (!id) throw new InboxTestError('Mailgun не вернул id проверки кода', 502, 'mailgun');
+      return String(id);
+    },
+    async analyzeResult(id) {
+      const safe = encodeURIComponent(id);
+      if (!dict) dict = call('GET', '/v1/inspect/analyze/dictionary').catch((error) => { dict = null; throw error; });
+      const [data, lookups] = await Promise.all([call('GET', `/v1/inspect/analyze/${safe}`), dict]);
+      return normalizeAnalysis(id, data, lookups?.lookups || lookups);
+    },
     async list() {
       const data = await call('GET', '/v2/preview/tests');
       const items = Array.isArray(data) ? data : (data.items || data.tests || []);
       return items.map((t) => ({ id: String(t.id || t.test_id || ''), subject: t.subject || '', date: unixMs(t.date) })).filter((t) => t.id);
     },
+  };
+}
+
+/**
+ * Ответ Code Analysis → { id, status, finished, features: [{ slug, name, category, lines, none[], partial[], unknown[], notes[] }], clients: { <клиент>: { none, partial } } }.
+ * Клиент = «Gmail · Android» (версии сводятся: не работает хотя бы в одной актуальной — показываем).
+ */
+export function normalizeAnalysis(id, data = {}, lookups = {}) {
+  const variants = lookups?.variants || {};
+  const nameOf = (v) => {
+    const x = variants[v?.id ?? v] || {};
+    const client = lookups?.clients?.[x.client]?.name || lookups?.clients?.[x.client] || x.client || String(v?.id ?? v);
+    const platform = lookups?.platforms?.[x.platform]?.name || lookups?.platforms?.[x.platform] || x.platform || '';
+    return [client, platform].filter((p) => typeof p === 'string' && p).join(' · ');
+  };
+  const status = String(data?.meta?.status || '').toLowerCase();
+  const items = Array.isArray(data?.items) ? data.items[0] || {} : data?.items || {};
+  const perClient = {};
+  const features = (items.features || []).map((f) => {
+    const pick = (k) => [...new Set((f.support?.[k] || []).map(nameOf))];
+    const none = pick('n'); const partial = pick('a').filter((c) => !none.includes(c)); const unknown = pick('u');
+    for (const c of none) (perClient[c] ||= { none: [], partial: [] }).none.push(f.name || f.slug);
+    for (const c of partial) (perClient[c] ||= { none: [], partial: [] }).partial.push(f.name || f.slug);
+    const notes = [];
+    for (const k of ['n', 'a']) for (const v of f.support?.[k] || []) for (const n of v.notes || []) { const t = f.notes_lookup?.[n] || n; if (t && !notes.includes(t)) notes.push(String(t)); }
+    return {
+      slug: f.slug, name: f.name || f.slug, category: f.category || '',
+      lines: (f.instances || []).filter((i) => !i.resolved).map((i) => i.line).filter((x) => x != null).slice(0, 10),
+      none, partial, unknown, notes: notes.slice(0, 3),
+    };
+  }).sort((a, b) => b.none.length - a.none.length || b.partial.length - a.partial.length);
+  return {
+    id: String(id), status: status || 'processing', finished: /complet/.test(status), failed: /fail/.test(status),
+    features, clients: perClient,
+    support: { application: data?.meta?.application_support || null, market: data?.meta?.market_support || null, inbox: data?.meta?.inbox_provider_support || null },
   };
 }
 
@@ -162,6 +215,14 @@ export function createMockInspect() {
       return normalizeTest(id, info, results);
     },
     async list() { return [...tests.entries()].map(([id, t]) => ({ id, subject: t.subject, date: t.at })).reverse(); },
+    async analyzeCreate(html) { const id = `mock-ca-${Date.now().toString(36)}`; tests.set(id, { html, at: Date.now() }); return id; },
+    async analyzeResult(id) {
+      const t = tests.get(id);
+      if (!t) throw new InboxTestError('Проверка не найдена', 404, 'not_found');
+      const flex = /display\s*:\s*flex/i.test(t.html || '');
+      return normalizeAnalysis(id, { meta: { status: Date.now() - t.at > 1500 ? 'Completed' : 'Processing' }, items: { features: flex ? [{ slug: 'css-display-flex', name: 'display:flex', category: 'css', instances: [{ line: 1, column: 1 }], support: { n: [{ id: 'ow' }], y: [{ id: 'gm' }] } }] : [] } },
+        { variants: { ow: { client: 'Outlook', platform: 'Windows', version: '2019' }, gm: { client: 'Gmail', platform: 'Webmail', version: '2026' } } });
+    },
   };
 }
 
