@@ -29,6 +29,8 @@ import { createHash } from "node:crypto";
 import { BUILD_ID } from "../build-id.js";
 import { imageNeedsFrom } from "../canvas-images.js";
 import { prettyHtml } from "./locale-tools-routes.js";
+import { agentInbox, clientPrefs } from "./inbox-routes.js";
+import { clientSupport, formatClientSupport, CLIENTS } from "../client-support.js";
 
 /** Черновик HTML-правок своего агента: правки копятся, а не перетирают друг друга. */
 const agentHtmlDrafts = new Map();
@@ -332,6 +334,70 @@ export function registerAgentRoutes(router, deps) {
    * UCC: справочники стенда (бренды, компании, микросервисы, категории, отправители, пресеты, локали)
    * — их отдаёт RetKit UCC Export во вкладке UCC человека.
    */
+  /** HTML открытого письма конструктора (пакет — открытое письмо) по локалям — для проверок агента. */
+  async function constructorHtml(token, locale) {
+    const exported = await callRelay(token, "batch", { action: "export", current: true }, { channel: "constructor", timeoutMs: 120_000 });
+    if (!exported?.ok) throw new Error(exported?.error || "Конструктор не ответил — откройте его во вкладке");
+    const item = exported.result?.items?.[0];
+    if (!item?.locales?.length) throw new Error("В конструкторе нет письма с локалями");
+    const want = String(locale || exported.result?.active || "").toLowerCase();
+    const list = want === "all" ? item.locales : [item.locales.find((l) => l.code === want) || item.locales[0]];
+    return { name: item.slug, locales: list };
+  }
+
+  /** Совместимость с почтовыми клиентами — письмо из конструктора (для «Кода» есть client_support). */
+  post("/api/agent/client-check", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const { name, locales } = await constructorHtml(request.retkitActor?.token || "", body?.locale);
+      const l = locales[0];
+      const exclude = Array.isArray(body?.exclude) ? body.exclude.map(String).filter((id) => CLIENTS.includes(id)) : clientPrefs.exclude;
+      const r = clientSupport(l.html, { exclude });
+      const result = { mail: name, locale: l.code, excluded: exclude, summary: formatClientSupport(r, { limit: 15 }),
+        features: r.features.filter((f) => f.level !== "info").slice(0, 20).map((f) => ({ level: f.level, title: f.title, line: f.line, notWorking: f.majorNone.length ? f.majorNone : f.none.slice(0, 10), partial: f.partial.slice(0, 6) })) };
+      if (body?.deep) {
+        try {
+          const a = await agentInbox.analyze(l.html);
+          result.deep = a.finished ? a.features.filter((f) => f.none.length || f.partial.length).slice(0, 25).map((f) => ({ name: f.name, lines: f.lines.slice(0, 4), notWorking: f.none.slice(0, 10), partial: f.partial.slice(0, 6), note: f.notes[0] || "" })) : { pending: true, id: a.id };
+        } catch (error) { result.deep = { error: error.message }; }
+      }
+      sendJson(response, 200, { ok: true, result });
+    } catch (error) {
+      sendJson(response, 200, { ok: false, error: error.message });
+    }
+  });
+
+  /** Инбокс-тест (скриншоты почтовых клиентов, Mailgun) письма из конструктора. Тратит превью тарифа. */
+  post("/api/agent/inbox", async (request, response) => {
+    try {
+      const body = await readRequestBody(request);
+      const action = String(body?.action || "status");
+      if (!agentInbox.ready) throw new Error("инбокс-тесты не подключены в студии");
+      if (action === "status") { sendJson(response, 200, { ok: true, result: agentInbox.status() }); return; }
+      if (action === "clients") { const list = await agentInbox.clients(); sendJson(response, 200, { ok: true, result: { clients: list.map((c) => ({ id: c.id, name: c.name, os: c.os, category: c.category, default: c.isDefault })) } }); return; }
+      if (action === "result") {
+        const t = await agentInbox.test(String(body?.id || ""));
+        sendJson(response, 200, { ok: true, result: { id: t.id, finished: t.finished, done: t.done, total: t.total, shots: t.shots.map((s) => ({ client: s.name, os: s.os, status: s.status, image: s.full || s.thumb || "", bounce: s.bounce || undefined })) } });
+        return;
+      }
+      if (action === "run") {
+        const clients = Array.isArray(body?.clients) ? body.clients.map(String).filter(Boolean).slice(0, 60) : [];
+        if (!clients.length) throw new Error("укажите clients (id из action=clients) — каждый клиент тратит одно превью");
+        const { name, locales } = await constructorHtml(request.retkitActor?.token || "", body?.locale);
+        const runs = [];
+        for (const l of locales) {
+          const r = await agentInbox.create({ subject: l.subject || name, html: l.html, clients, label: `${name} ${l.code.toUpperCase()}` });
+          runs.push({ locale: l.code, id: r.id, spend: r.spend });
+        }
+        sendJson(response, 200, { ok: true, result: { mail: name, runs, note: "Скриншоты будут через 1–3 минуты: action=result с id. Человек видит тот же тест в окне «📨 Инбокс-тест» → «История»." } });
+        return;
+      }
+      throw new Error(`неизвестное действие ${action}`);
+    } catch (error) {
+      sendJson(response, 200, { ok: false, error: error.message });
+    }
+  });
+
   post("/api/agent/ucc-options", async (request, response) => {
     try {
       const body = await readRequestBody(request);

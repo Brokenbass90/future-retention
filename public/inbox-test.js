@@ -298,11 +298,17 @@
       if (loginMode()) return runLogin();
       if (n > 20 && !root.confirm?.(`Запустить тест: ${n} превью из тарифа (${state.chosenLoc.size} лок. × ${state.chosen.size} клиент.)?`)) return;
       const clients = [...state.chosen];
-      for (const l of state.locales.filter((x) => state.chosenLoc.has(x.code))) {
+      for (let l of state.locales.filter((x) => state.chosenLoc.has(x.code))) {
         const runItem = { code: l.code, subject: l.subject, id: '', test: null, error: '', started: Date.now() };
         state.runs.unshift(runItem);
         paintMain();
         try {
+          // Локаль «по требованию» (конструктор, MoEngage): HTML собирается только сейчас.
+          if (!String(l.html || '').trim() && typeof l.load === 'function') {
+            const d = await l.load();
+            l = { ...l, html: d?.html || '', subject: d?.subject || l.subject };
+          }
+          if (!String(l.html || '').trim()) throw new Error('локаль не собралась — пустой HTML');
           const r = await req('/api/inbox/tests', { method: 'POST', body: JSON.stringify({ subject: l.subject, html: l.html, clients, label: `${o.title || ''} ${l.code.toUpperCase()}`.trim() }) });
           runItem.id = r.id;
           if (r.spend) state.status.spend = r.spend;

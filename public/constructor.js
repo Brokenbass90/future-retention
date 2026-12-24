@@ -5356,7 +5356,7 @@ async function agentRelayLoop() {
           const args = command.args || {};
           if (args.action === "export") {
             // HTML всех локалей (пакет или открытое письмо) — для переноса в UCC; агенту не показывается.
-            try { reply = { ok: true, result: { items: await api.exportHtml({ only: args.only }) } }; }
+            try { reply = { ok: true, result: { items: await api.exportHtml({ only: args.only, current: args.current === true }), active: api.active || "" } }; }
             catch (error) { reply = { ok: false, error: error.message }; }
           } else if (!api?.batch) reply = { ok: false, error: "Пакета нет: человек перетаскивает папку с папками писем на конструктор (мастер на холсте)." };
           else if (args.action === "open") {

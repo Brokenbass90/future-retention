@@ -32,6 +32,9 @@ const SHOT_HOSTS = /(^|\.)(mailgun\.net|mailgun\.com|emailonacid\.com|amazonaws\
 
 const DEFAULT_EXT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../retkit/retkit-moengage/dist/retkit-ucc-export.user.js');
 
+/** Для агента (MCP): тот же Mailgun и тот же дневной лимит, что у общего ключа студии. Заполняется при регистрации маршрутов. */
+export const agentInbox = { ready: false };
+
 export function registerInboxRoutes(router, { sendJson, readRequestBody, env = process.env, fetchImpl = globalThis.fetch, isReadOnly = () => false, extensionFile = env.RETKIT_UCC_EXTENSION || DEFAULT_EXT } = {}) {
   // Свежая сборка расширения с диска (соседний репозиторий retkit-moengage): ставится до пуша.
   const extInfo = () => {
@@ -94,6 +97,34 @@ export function registerInboxRoutes(router, { sendJson, readRequestBody, env = p
     if (!guards.has(id)) guards.set(id, createSpendGuard(c.dailyLimit));
     return guards.get(id);
   };
+  // Агент ходит общим ключом студии (MAILGUN_API_KEY): своего браузера с ключом у него нет.
+  Object.assign(agentInbox, {
+    ready: true,
+    status: () => { const c = cfg(null); return { configured: c.configured, provider: c.provider, region: c.region, spend: c.configured ? guardOf(null).status() : null }; },
+    clients: async () => {
+      const c = cfg(null); const id = idOf(c);
+      const cached = clientsCache.get(id);
+      const list = cached && Date.now() - cached.at < 3600_000 ? cached.list : await getProvider(null).clients();
+      clientsCache.set(id, { at: Date.now(), list });
+      return list;
+    },
+    create: async ({ subject, html, clients, label }) => {
+      if (!cfg(null).configured) throw new InboxTestError('MAILGUN_API_KEY не задан в настройках студии', 503, 'not_configured');
+      const guard = guardOf(null);
+      guard.take(clients.length);
+      const created = await getProvider(null).createTest({ subject: label ? `${subject} · ${label}` : subject, html, clients });
+      return { ...created, spend: guard.status() };
+    },
+    test: (id) => getProvider(null).test(id),
+    analyze: async (html) => {
+      const p = getProvider(null);
+      const id = await p.analyzeCreate(html);
+      let r = null;
+      for (let i = 0; i < 15; i += 1) { r = await p.analyzeResult(id).catch(() => r); if (r?.finished || r?.failed) break; await new Promise((res) => setTimeout(res, 2000)); }
+      return r || { id, finished: false, features: [] };
+    },
+  });
+
   const fail = (response, error) => {
     const status = error instanceof InboxTestError ? error.status : 500;
     sendJson(response, status, { ok: false, error: error.message, code: error.code || 'error' });

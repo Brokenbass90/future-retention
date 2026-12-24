@@ -57,7 +57,7 @@ const HARMLESS = new Set([
   "@media", "prefers-color-scheme", "border-radius", "box-shadow", "max-width", "min-width", "display", "padding",
   "margin", "width property", "border", "background", "background-color", "border-collapse", "font-family",
   "text-align", "vertical-align", "font-weight", "<link> element", "cursor", "outline", "overflow", "visibility",
-  "mso-hide", "position", "clear", "max-height property", "min-width property", "font-size", "align attribute", "!important keyword", "lang attribute", "dir attribute", "role attribute", "aria-label attribute", "title attribute",
+  "mso-hide", "color-scheme meta tag", "supported-color-schemes meta tag", "position", "clear", "max-height property", "min-width property", "font-size", "align attribute", "!important keyword", "lang attribute", "dir attribute", "role attribute", "aria-label attribute", "title attribute",
 ]);
 const NAMES = {
   aol: "AOL", "apple-mail": "Apple Mail", fastmail: "Fastmail", "free-fr": "Free.fr", gmail: "Gmail", gmx: "GMX",

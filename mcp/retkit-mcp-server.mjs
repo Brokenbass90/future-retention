@@ -2064,6 +2064,53 @@ const uccId = z.union([z.string(), z.number()]).optional().describe("id пись
 const uccKind = z.enum(["email", "preset"]).optional().describe("email (по умолчанию) или preset.");
 
 server.registerTool(
+  "retkit_client_check",
+  {
+    title: "Почтовые клиенты: поддержка кода письма из конструктора",
+    description:
+      "Открытое письмо конструктора (в пакете — открытое письмо): как его HTML поддерживают 48 почтовых клиентов (caniemail): " +
+      "🔴 ломающее вёрстку в крупном клиенте, 🟡 Outlook Windows / частично, строки кода. locale — код или all (по умолчанию открытая). " +
+      "exclude — какие клиенты не проверять (по умолчанию — выбор человека в «⚙ Клиенты»). deep=true — ещё Mailgun Code Analysis " +
+      "(все версии клиентов; бесплатно для превью). Письмо во вкладке «Код» — инструмент client_support.",
+    inputSchema: {
+      locale: z.string().optional(),
+      exclude: z.array(z.string()).optional(),
+      deep: z.boolean().optional(),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
+  async (args) => {
+    const data = await studioFetch("/api/agent/client-check", { method: "POST", body: args });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
+  "retkit_inbox_test",
+  {
+    title: "Инбокс-тест: скриншоты письма в почтовых клиентах (Mailgun)",
+    description:
+      "Скриншоты письма из конструктора в настоящих почтовых клиентах (Mailgun Inspect, общий ключ студии). " +
+      "action: status (подключено ли, сколько превью осталось сегодня) | clients (список id клиентов) | " +
+      "run (clients[], locale или all — ТРАТИТ превью: клиентов × локалей; сначала спросите человека, сколько) | " +
+      "result (id → статус и ссылки на скриншоты; рендер 1–3 мин, спрашивайте повторно).",
+    inputSchema: {
+      action: z.enum(["status", "clients", "run", "result"]),
+      clients: z.array(z.string()).optional(),
+      locale: z.string().optional(),
+      id: z.string().optional(),
+    },
+    annotations: { openWorldHint: true },
+  },
+  async (args) => {
+    const data = await studioFetch("/api/agent/inbox", { method: "POST", body: args });
+    if (data?.ok === false) throw new Error(data.error);
+    return asText(data.result);
+  }
+);
+
+server.registerTool(
   "ucc_options",
   {
     title: "UCC: что можно выбрать для нового письма",

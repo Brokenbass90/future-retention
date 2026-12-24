@@ -606,7 +606,8 @@
    * HTML всех локалей для переноса (UCC): пакет — каждое письмо (only — список slug),
    * без пакета — открытое письмо. → [{ slug, title, locales: [{ code, subject, html }] }]
    */
-  async function exportHtml({ only = null } = {}) {
+  async function exportHtml({ only = null, current = false } = {}) {
+    if (current && batch) only = [batch.items[batch.current].slug];
     if (!host?.buildHtml) throw new Error('конструктор не готов');
     const rtl = (html, code) => (host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
     if (!batch) {
