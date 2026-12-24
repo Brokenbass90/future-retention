@@ -5911,12 +5911,42 @@ function clientSupportJump(line) {
   if (!cm || !line) return;
   try { cm.setCursor({ line: Number(line) - 1, ch: 0 }); cm.scrollIntoView({ line: Number(line) - 1, ch: 0 }, 120); cm.focus(); } catch { /* не критично */ }
 }
+const CLIENTS_OFF_KEY = 'retkit.clients.off';
+function clientsOff() { try { return JSON.parse(localStorage.getItem(CLIENTS_OFF_KEY) || '[]'); } catch { return []; } }
+/** ⚙ Какие почтовые клиенты проверять: галочки по семействам, «Все» / «Только крупные». */
+async function openClientPicker(html) {
+  document.getElementById('clientPicker')?.remove();
+  const data = await fetch('/api/inbox/client-catalog').then((r) => r.json()).catch(() => null);
+  if (!data?.ok) return;
+  const off = new Set(clientsOff());
+  const families = {};
+  for (const c of data.clients) (families[c.family] ||= []).push(c);
+  const box = document.createElement('div');
+  box.id = 'clientPicker';
+  box.style.cssText = 'position:fixed;right:24px;bottom:90px;z-index:9999;width:min(560px,92vw);max-height:70vh;overflow:auto;background:var(--bg-1,#0f1722);color:var(--text-1,#e6edf7);border:1px solid var(--border,#334155);border-radius:12px;box-shadow:0 18px 40px rgba(0,0,0,.5);padding:12px 14px;font-size:12px';
+  box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><b>Какие клиенты проверять</b>
+      <button type="button" class="btn-primary-sm" data-all>Все</button><button type="button" class="btn-primary-sm" data-major>Только крупные</button>
+      <button type="button" data-x style="margin-left:auto;background:none;border:0;color:inherit;font-size:16px;cursor:pointer">×</button></div>
+    <div style="columns:2;column-gap:16px">${Object.entries(families).map(([fam, list]) => `<div style="break-inside:avoid;margin-bottom:6px"><b style="font-size:11.5px">${escapeHtml(fam)}</b>${list.map((c) => `<label style="display:block;cursor:pointer;color:var(--text-2)"><input type="checkbox" data-cid="${c.id}"${off.has(c.id) ? '' : ' checked'}> ${escapeHtml(c.label)}${c.major ? ' ★' : ''}</label>`).join('')}</div>`).join('')}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><span style="color:var(--text-3)">★ — крупные клиенты (там 🔴)</span><button type="button" class="btn-primary-sm" data-save style="margin-left:auto">Сохранить и проверить</button></div>`;
+  document.body.appendChild(box);
+  const boxes = () => [...box.querySelectorAll('[data-cid]')];
+  box.querySelector('[data-x]').onclick = () => box.remove();
+  box.querySelector('[data-all]').onclick = () => boxes().forEach((b) => { b.checked = true; });
+  box.querySelector('[data-major]').onclick = () => boxes().forEach((b) => { b.checked = data.clients.find((c) => c.id === b.dataset.cid)?.major || false; });
+  box.querySelector('[data-save]').onclick = () => {
+    const next = boxes().filter((b) => !b.checked).map((b) => b.dataset.cid);
+    try { localStorage.setItem(CLIENTS_OFF_KEY, JSON.stringify(next)); } catch { /* не критично */ }
+    box.remove();
+    renderClientSupport(html);
+  };
+}
 async function renderClientSupport(html) {
   const box = document.getElementById('clientSupportBox');
   if (!box) return;
   const icon = { error: '❌', warn: '⚠️', info: 'ℹ️' };
   try {
-    const res = await fetch('/api/inbox/client-support', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) });
+    const res = await fetch('/api/inbox/client-support', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html, exclude: clientsOff() }) });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     const rep = data.report;
@@ -5927,13 +5957,15 @@ async function renderClientSupport(html) {
       <div class="validate-text"><b>${escapeHtml(f.title)}</b>${f.line ? ` <span style="color:var(--text-3)">стр. ${f.line}</span>` : ''} — не работает: ${escapeHtml((f.majorNone.length ? f.majorNone : f.none).slice(0, 8).join(', ') || '—')}${f.none.length > 8 ? ` и ещё ${f.none.length - 8}` : ''}${f.partial.length ? `<br><span style="color:var(--text-3)">частично: ${escapeHtml(f.partial.slice(0, 6).join(', '))}${f.partial.length > 6 ? '…' : ''}</span>` : ''}${f.progressive ? '<br><span style="color:var(--text-3)">клиент пропускает без вреда / обычно есть запасной вариант</span>' : ''}${f.notes?.length ? `<br><span style="color:var(--text-3)">${escapeHtml(f.notes[0]).slice(0, 220)}</span>` : ''}</div></div>`;
     box.innerHTML = `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
         <b style="font-size:12px">📬 Почтовые клиенты</b><span style="font-size:11px;color:var(--text-2)">${escapeHtml(rep.summary)}</span>
-        <button class="btn-primary-sm" id="csDeepBtn" style="margin-left:auto" title="Mailgun Code Analysis: все клиенты и версии, по строкам кода (нужен ключ Mailgun — окно «📨 Инбокс-тест»)">🔬 Глубже (Mailgun)</button></div>
+        <button class="btn-primary-sm" id="csPickBtn" style="margin-left:auto" title="Выключить ненужные клиенты (выбор запоминается, агент проверяет так же)">⚙ Клиенты${clientsOff().length ? ` · выкл. ${clientsOff().length}` : ''}</button>
+        <button class="btn-primary-sm" id="csDeepBtn" title="Mailgun Code Analysis: все клиенты и версии, по строкам кода (нужен ключ Mailgun — окно «📨 Инбокс-тест»)">🔬 Глубже (Mailgun)</button></div>
       ${main.length ? main.map(row).join('') : '<div class="validate-item ok"><span class="validate-icon">✅</span><div class="validate-text">Во всех крупных клиентах (Gmail, Apple Mail, Outlook, Yahoo, Samsung) код поддерживается</div></div>'}
       ${info.length ? `<details style="margin-top:6px"><summary style="font-size:11px;color:var(--text-3);cursor:pointer">ℹ️ Ещё ${info.length}: мелкие клиенты или безвредно (${escapeHtml(info.slice(0, 6).map((f) => f.title).join(', '))}…)</summary>${info.map(row).join('')}</details>` : ''}
       <div id="csDeep"></div>
       <div style="font-size:10.5px;color:var(--text-3);margin-top:6px">Данные: caniemail.com (${escapeHtml(rep.source)}). Клик по строке — к коду.</div>`;
     box.querySelectorAll('[data-cs-line]').forEach((el) => el.addEventListener('click', () => clientSupportJump(el.dataset.csLine)));
     box.querySelector('#csDeepBtn')?.addEventListener('click', () => runMailgunAnalysis(html));
+    box.querySelector('#csPickBtn')?.addEventListener('click', () => openClientPicker(html));
   } catch (error) {
     box.innerHTML = `<div class="validate-item warn"><span class="validate-icon">⚠️</span><div class="validate-text">📬 Почтовые клиенты: проверка не удалась — ${escapeHtml(error.message)}</div></div>`;
   }
@@ -5950,6 +5982,10 @@ async function runMailgunAnalysis(html) {
     if (!data.ok) throw new Error(data.code === 'not_configured' ? 'Mailgun не подключён — вставьте ключ в окне «📨 Инбокс-тест» (нижняя панель), потом повторите' : (data.error || `HTTP ${res.status}`));
     const a = data.analysis;
     if (!a.finished) { out.innerHTML = `<div class="validate-item warn"><span class="validate-icon">⏳</span><div class="validate-text">Mailgun ещё считает (id ${escapeHtml(a.id)}) — нажмите «🔬 Глубже» ещё раз через минуту</div></div>`; return; }
+    // Выключенные клиенты убираем и из ответа Mailgun («Outlook · Windows» ↔ outlook.windows).
+    const offKeys = clientsOff().map((id) => id.split('.').map((p) => p.replace(/^(desktop|mobile)-webmail$/, 'web').replace(/^outlook-com$/, 'outlook.com').replace(/-.*$/, '')));
+    const kept = (list) => list.filter((label) => { const l = label.toLowerCase(); return !offKeys.some(([fam, plat]) => l.includes(fam) && (!plat || l.includes(plat))); });
+    for (const f of a.features) { f.none = kept(f.none); f.partial = kept(f.partial); }
     const bad = a.features.filter((f) => f.none.length || f.partial.length);
     out.innerHTML = `<div style="margin-top:8px;font-size:11.5px;font-weight:600">🔬 Mailgun Code Analysis: фич в коде ${a.features.length}, с ограничениями ${bad.length}</div>`
       + (bad.length ? bad.slice(0, 40).map((f) => `<div class="validate-item ${f.none.length ? 'warn' : 'ok'}"${f.lines[0] ? ` data-cs-line="${f.lines[0]}" style="cursor:pointer"` : ''}><span class="validate-icon">${f.none.length ? '⚠️' : 'ℹ️'}</span><div class="validate-text"><b>${escapeHtml(f.name)}</b>${f.lines.length ? ` <span style="color:var(--text-3)">стр. ${f.lines.slice(0, 4).join(', ')}</span>` : ''}${f.none.length ? ` — не работает: ${escapeHtml(f.none.slice(0, 8).join(', '))}${f.none.length > 8 ? ` и ещё ${f.none.length - 8}` : ''}` : ''}${f.partial.length ? `<br><span style="color:var(--text-3)">частично: ${escapeHtml(f.partial.slice(0, 6).join(', '))}</span>` : ''}${f.notes[0] ? `<br><span style="color:var(--text-3)">${escapeHtml(f.notes[0]).slice(0, 220)}</span>` : ''}</div></div>`).join('') : '<div class="validate-item ok"><span class="validate-icon">✅</span><div class="validate-text">Ограничений не найдено</div></div>');

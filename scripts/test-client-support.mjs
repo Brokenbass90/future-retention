@@ -1,7 +1,7 @@
 // Совместимость кода с почтовыми клиентами: офлайн (caniemail) + разбор Mailgun Code Analysis.
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { clientSupport, formatClientSupport, clientLabel } from "../src/client-support.js";
+import { clientSupport, formatClientSupport, clientLabel, clientCatalog } from "../src/client-support.js";
 import { normalizeAnalysis, createMockInspect } from "../src/inbox-test.js";
 
 // Опасная вёрстка ловится, с уровнями.
@@ -51,5 +51,15 @@ assert.equal(clientSupport("").features.length, 0);
   const a = await m.analyzeResult(id);
   assert.equal(a.finished, true);
   assert.equal(a.features[0].name, "display:flex");
+}
+// Выключенные клиенты не проверяются.
+{
+  const h = '<div style="display:flex;gap:4px"></div>';
+  const all = clientSupport(h);
+  const r = clientSupport(h, { exclude: ["yahoo.desktop-webmail", "outlook.windows", "outlook.windows-mail"] });
+  assert.equal(all.errors, 1);
+  assert.equal(r.errors, 0, "gap без Yahoo — уже не 🔴");
+  assert.match(r.summary, /45 почтовых клиентов \(выключено 3\)/);
+  assert.equal(clientSupport(h, { exclude: clientCatalog().map((c) => c.id) }).summary, "все клиенты выключены");
 }
 console.log("test-client-support: ok");

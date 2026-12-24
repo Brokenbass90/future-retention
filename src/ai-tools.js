@@ -33,7 +33,8 @@ import { analyzeLocaleAgainstHtml } from "./locale-analyze.js";
 import { compareLocales } from "./locale-cross-check.js";
 import { listHtmlSections, insertHtml, removeHtml } from "./html-blocks.js";
 import { validateHtml } from "./html-validate.js";
-import { clientSupport, formatClientSupport } from "./client-support.js";
+import { clientSupport, formatClientSupport, CLIENTS } from "./client-support.js";
+import { clientPrefs } from "./routes/inbox-routes.js";
 import { inboxConfig, createMailgunInspect } from "./inbox-test.js";
 import path from "node:path";
 // Shared smart find/replace (same file the Workbench ⌘F strip and RetKit for
@@ -678,7 +679,7 @@ export const TOOL_DEFINITIONS = [
       "fails in a major client (Gmail, Apple Mail, Outlook.com/iOS/Android, Yahoo, Samsung); 🟡 fails in Outlook Windows " +
       "or partially in major; ℹ️ harmless/minor. deep=true adds Mailgun Code Analysis (all client versions, code lines; " +
       "needs MAILGUN_API_KEY on the studio). Call after layout edits and before handing over the email.",
-    parameters: { type: "object", additionalProperties: false, properties: { deep: { type: "boolean" } }, required: [] },
+    parameters: { type: "object", additionalProperties: false, properties: { deep: { type: "boolean" }, exclude: { type: "array", items: { type: "string" }, description: "Client ids to skip (e.g. outlook.windows, mail-ru.desktop-webmail). Omitted = the person's choice in the audit panel." } }, required: [] },
   },
   {
     type: "function",
@@ -2093,8 +2094,9 @@ export const TOOL_HANDLERS = {
   async client_support(args, ctx) {
     const html = String(ctx.modifiedHtml || ctx.html || "");
     if (!html) return { error: "no HTML open in the editor" };
-    const r = clientSupport(html);
-    const out = { summary: formatClientSupport(r, { limit: 15 }), errors: r.errors, warnings: r.warnings,
+    const exclude = Array.isArray(args?.exclude) ? args.exclude.map(String).filter((id) => CLIENTS.includes(id)) : clientPrefs.exclude;
+    const r = clientSupport(html, { exclude });
+    const out = { excluded: exclude, summary: formatClientSupport(r, { limit: 15 }), errors: r.errors, warnings: r.warnings,
       features: r.features.filter((f) => f.level !== "info").slice(0, 20).map((f) => ({ level: f.level, title: f.title, line: f.line, notWorking: f.majorNone.length ? f.majorNone : f.none.slice(0, 10), partial: f.partial.slice(0, 6), harmless: f.progressive })) };
     if (args?.deep) {
       const c = inboxConfig(process.env);

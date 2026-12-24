@@ -98,7 +98,15 @@ function lineOf(position) {
 /**
  * html → { ok, summary, features: [{ title, level, line, column, none: [клиенты], partial: [клиенты], notes }], clients: { <id>: { none, partial } } }
  */
-export function clientSupport(html, { clients = ["*"] } = {}) {
+/** Клиенты для выбора (что выключить): id, название, группа. */
+export function clientCatalog() {
+  return CLIENTS.map((id) => ({ id, label: clientLabel(id), family: NAMES[id.split(".")[0]] || id.split(".")[0], major: MAJOR.has(id) || OUTLOOK_WORD.has(id) }));
+}
+
+export function clientSupport(html, { clients = ["*"], exclude = [] } = {}) {
+  const off = new Set((exclude || []).map(String));
+  if (off.size) clients = (clients[0] === "*" ? CLIENTS : clients).filter((c) => !off.has(c));
+  if (!clients.length) return { ok: true, features: [], summary: "все клиенты выключены", clients: {}, errors: 0, warnings: 0 };
   const src = String(html || "");
   if (!src.trim()) return { ok: true, features: [], summary: "пустой HTML", clients: {} };
   patchData();
@@ -152,12 +160,13 @@ export function clientSupport(html, { clients = ["*"] } = {}) {
   for (const [client, v] of Object.entries(perClient)) clientsOut[client] = { label: clientLabel(client), none: [...v.none], partial: [...v.partial].filter((t) => !v.none.has(t)) };
   const errors = features.filter((f) => f.level === "error").length;
   const warns = features.filter((f) => f.level === "warn").length;
-  const checked = clients[0] === "*" ? CLIENTS.length : Object.keys(clientsOut).length;
-  const clean = CLIENTS.filter((c) => !perClient[c] || !perClient[c].none.size).length;
+  const pool = clients[0] === "*" ? CLIENTS : clients;
+  const checked = pool.length;
+  const clean = pool.filter((c) => !perClient[c] || !perClient[c].none.size).length;
   return {
     ok: errors === 0,
     source: "caniemail.com",
-    summary: `${checked} почтовых клиентов: всё работает в ${clean}; 🔴 ${errors} · 🟡 ${warns} · ℹ️ ${features.length - errors - warns}`,
+    summary: `${checked} почтовых клиентов${off.size ? ` (выключено ${off.size})` : ""}: всё работает в ${clean}; 🔴 ${errors} · 🟡 ${warns} · ℹ️ ${features.length - errors - warns}`,
     errors, warnings: warns, features, clients: clientsOut,
   };
 }

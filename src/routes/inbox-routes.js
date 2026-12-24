@@ -23,7 +23,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inboxConfig, createMailgunInspect, createMockInspect, createSpendGuard, InboxTestError } from '../inbox-test.js';
-import { clientSupport } from '../client-support.js';
+import { clientSupport, clientCatalog } from '../client-support.js';
+
+// Какие почтовые клиенты человек выключил в проверке кода (последний выбор; агент берёт его же).
+export const clientPrefs = { exclude: [] };
 
 const SHOT_HOSTS = /(^|\.)(mailgun\.net|mailgun\.com|emailonacid\.com|amazonaws\.com|cloudfront\.net)$/i;
 
@@ -146,12 +149,17 @@ export function registerInboxRoutes(router, { sendJson, readRequestBody, env = p
   });
 
   // Совместимость кода с почтовыми клиентами — офлайн (caniemail) и глубокая (Mailgun Code Analysis).
+  router.get('/api/inbox/client-catalog', (request, response) => {
+    sendJson(response, 200, { ok: true, clients: clientCatalog(), exclude: clientPrefs.exclude });
+  });
   router.post('/api/inbox/client-support', async (request, response) => {
     try {
       const body = await readRequestBody(request);
       const html = String(body?.html || '');
       if (!html.trim()) throw new InboxTestError('Пустой HTML');
-      sendJson(response, 200, { ok: true, report: clientSupport(html) });
+      const known = new Set(clientCatalog().map((c) => c.id));
+      if (Array.isArray(body?.exclude)) clientPrefs.exclude = body.exclude.map(String).filter((id) => known.has(id));
+      sendJson(response, 200, { ok: true, report: clientSupport(html, { exclude: clientPrefs.exclude }) });
     } catch (error) { fail(response, error); }
   });
   router.post('/api/inbox/analyze', async (request, response) => {
