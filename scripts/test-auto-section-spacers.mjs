@@ -29,7 +29,7 @@ vm.runInContext([
   "sameUid", "blockById", "blockForEntry", "entryByUid", "placementOf", "isInnerBlock", "childSlotsFor",
   "slotAcceptsBlock", "chooseChildSlot", "childrenOf", "descendantUids", "rootOuterEntry", "latestSectionEntry",
   "createEntry", "defaultSlotsFor", "insertEntryAfterSiblings", "addToCanvas", "instantiateCombo",
-  "ensureOuterForMutation", "finishCanvasMutation", "isSectionSpacerBlock", "sectionSpacerBlock", "autoSpaceSections",
+  "ensureOuterForMutation", "finishCanvasMutation", "isDividerBlock", "isDividerEntry", "isLineDivider", "markManualDivider", "normalizeDividers", "isSectionSpacerBlock", "sectionSpacerBlock", "autoSpaceSections",
 ].map(extractFn).join("\n\n") + `
 function nextUid() { return state._uid++; }
 function findDefaultBlock(p) { return state.library.find((b) => placementOf(b) === p) || null; }
@@ -39,6 +39,7 @@ function catalogSourceAllowed() { return true; }
 function blockAllowedInKit() { return true; }
 function blockBelongsToOtherBrand() { return false; }
 let _canvasUndo = [];
+function flashCanvasHint() {}
 function pushCanvasUndo() {}
 `, sandbox);
 
@@ -70,4 +71,14 @@ console.log("✓ части одного комбо — без разделит�
 reset(); add("card", "agent"); add("card", "agent");
 assert.deepEqual(order(), ["card", "card"], "агентские вставки не трогаются");
 console.log("✓ вставки агента правило не трогает");
+// Не больше одного разделителя подряд: лишние авто — убираются, ручные — остаются.
+reset(); add("card"); add("card");
+vm.runInContext(`{ const o = rootOuterEntry(); const sp = createEntry(blockById("iq-section-spacer"), { parentUid: o.uid, slotId: "sections" });
+  insertEntryAfterSiblings(sp, childrenOf(o.uid, "sections")[2].uid); finishCanvasMutation(null); }`, sandbox);
+assert.deepEqual(order(), ["iq-section-spacer:30", "card", "iq-section-spacer:12", "card"], "два авто-разделителя подряд → один");
+vm.runInContext(`{ const o = rootOuterEntry(); const cards = childrenOf(o.uid, "sections").filter((e) => e.blockId === "card"); state.canvas = state.canvas.filter((e) => e.uid !== cards[1].uid); finishCanvasMutation(null); }`, sandbox);
+assert.deepEqual(order(), ["iq-section-spacer:30", "card", "iq-section-spacer:12"], "удалили секцию — разделители не копятся");
+reset(); add("card"); add("iq-section-spacer"); add("iq-section-spacer");
+assert.equal(order().filter((x) => x.startsWith("iq-section-spacer")).length, 3, "два разделителя, вытянутых руками, + отбивка сверху — все остаются");
+console.log("✓ не больше одного разделителя подряд (кроме поставленных руками)");
 console.log("\nauto-section-spacers: ok");

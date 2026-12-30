@@ -84,7 +84,7 @@ const code = [
   extractFn("rebuildCanvasOrder"),
   extractFn("normalizeCanvasOrder"),
   extractFn("removeFromCanvas"),
-  extractFn("finishCanvasMutation"),
+  extractFn("finishCanvasMutation"), extractFn("isSectionSpacerBlock"), extractFn("isDividerBlock"), extractFn("isDividerEntry"), extractFn("isLineDivider"), extractFn("markManualDivider"), extractFn("normalizeDividers"),
   extractFn("serializeSubtree"),
   extractFn("instantiateClipboard"),
   extractFn("copyBlock"),

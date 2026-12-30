@@ -1199,7 +1199,7 @@ function isDividerBlock(block) {
   return isSectionSpacerBlock(block) || tags.includes("inner-divider");
 }
 function isDividerEntry(entry) { return Boolean(entry) && isDividerBlock(blockForEntry(entry)); }
-const isLineDivider = (entry) => /divider/.test(String(entry?.blockId || "")) && !/spac/.test(String(entry?.blockId || ""));
+function isLineDivider(entry) { return /divider/.test(String(entry?.blockId || "")) && !/spac/.test(String(entry?.blockId || "")); }
 function markManualDivider(entry) { if (isDividerEntry(entry)) entry.manualDivider = true; }
 
 function normalizeDividers() {

@@ -214,7 +214,7 @@ const entry = (uid, blockId, parentUid = null, slots = {}) => ({
     extractFn("addToCanvas"),
     extractFn("instantiateCombo"),
     extractFn("ensureOuterForMutation"),
-    extractFn("finishCanvasMutation"),
+    extractFn("finishCanvasMutation"), extractFn("isSectionSpacerBlock"), extractFn("isDividerBlock"), extractFn("isDividerEntry"), extractFn("isLineDivider"), extractFn("markManualDivider"), extractFn("normalizeDividers"),
     extractFn("applyAgentCanvasOps"),
     "function nextUid() { return state._uidCounter++; }",
     "function findDefaultBlock(placement) { return state.library.find((b) => placementOf(b) === placement) || null; }",
