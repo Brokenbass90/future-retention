@@ -29,7 +29,7 @@ vm.runInContext([
   "sameUid", "blockById", "blockForEntry", "entryByUid", "placementOf", "isInnerBlock", "childSlotsFor",
   "slotAcceptsBlock", "chooseChildSlot", "childrenOf", "descendantUids", "rootOuterEntry", "latestSectionEntry",
   "createEntry", "defaultSlotsFor", "insertEntryAfterSiblings", "addToCanvas", "instantiateCombo",
-  "ensureOuterForMutation", "finishCanvasMutation", "isDividerBlock", "isDividerEntry", "isLineDivider", "markManualDivider", "normalizeDividers", "isSectionSpacerBlock", "sectionSpacerBlock", "autoSpaceSections",
+  "ensureOuterForMutation", "finishCanvasMutation", "isDividerBlock", "isDividerEntry", "isLineDivider", "markManualDivider", "normalizeDividers", "outerSectionGap", "isSectionSpacerBlock", "sectionSpacerBlock", "autoSpaceSections",
 ].map(extractFn).join("\n\n") + `
 function nextUid() { return state._uid++; }
 function findDefaultBlock(p) { return state.library.find((b) => placementOf(b) === p) || null; }
@@ -81,4 +81,14 @@ assert.deepEqual(order(), ["iq-section-spacer:30", "card", "iq-section-spacer:12
 reset(); add("card"); add("iq-section-spacer"); add("iq-section-spacer");
 assert.equal(order().filter((x) => x.startsWith("iq-section-spacer")).length, 3, "два разделителя, вытянутых руками, + отбивка сверху — все остаются");
 console.log("✓ не больше одного разделителя подряд (кроме поставленных руками)");
+// Обёртка сама держит отступ между секциями (gap, как sys-outer) — спейсеры не ставятся, неручные убираются.
+LIB.push({ id: "gapwrap", placement: "outer", source: "canonical", slots: [{ id: "gap", kind: "number", default: 16 }], childSlots: [{ id: "sections", marker: "S", accepts: ["section", "both"] }] });
+vm.runInContext(`state.canvas = []; { const o = createEntry(blockById("gapwrap")); state.canvas.push(o); }`, sandbox);
+add("card"); add("card");
+assert.equal(order().join(","), "card,card", "у обёртки свой gap — спейсеров нет");
+vm.runInContext(`{ const o = rootOuterEntry(); const sp = createEntry(blockById("iq-section-spacer"), { parentUid: o.uid, slotId: "sections" }); insertEntryAfterSiblings(sp, childrenOf(o.uid, "sections")[0].uid); finishCanvasMutation(null); }`, sandbox);
+assert.equal(order().join(","), "card,card", "старый авто-спейсер при gap убран");
+add("iq-section-spacer");
+assert.equal(order().filter((x) => x.startsWith("iq-section-spacer")).length, 1, "вытянутый руками остаётся");
+console.log("✓ при gap обёртки спейсеры между секциями не двоят отступ");
 console.log("\nauto-section-spacers: ok");

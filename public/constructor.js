@@ -1208,6 +1208,11 @@ function normalizeDividers() {
   for (const entry of state.canvas) if (entry.parentUid != null) lists.set(`${entry.parentUid}|${entry.slotId}`, [entry.parentUid, entry.slotId]);
   for (const [parentUid, slotId] of lists.values()) {
     const list = childrenOf(parentUid, slotId);
+    // Обёртка сама держит отступ между секциями (gap) — неручные спейсеры между секциями двоят его.
+    const parentEntry = entryByUid(parentUid);
+    if (parentEntry && placementOf(blockForEntry(parentEntry)) === "outer" && outerSectionGap(parentEntry) > 0) {
+      for (const e of list) if (isDividerEntry(e) && !e.manualDivider) remove.add(String(e.uid));
+    }
     for (let i = 0; i < list.length;) {
       if (!isDividerEntry(list[i])) { i += 1; continue; }
       let j = i;
@@ -1365,10 +1370,21 @@ function sectionSpacerBlock() {
     && catalogSourceAllowed(b, "curated") && blockAllowedInKit(b) && !blockBelongsToOtherBrand(b)) || null;
 }
 
+/** Отступ между секциями, который держит сама обёртка (sys-outer: gap 16). Тогда спейсеры между секциями лишние. */
+function outerSectionGap(outer) {
+  const block = blockForEntry(outer);
+  if (!block) return 0;
+  const slot = (block.slots || []).find((candidate) => candidate.id === "gap");
+  if (!slot) return 0;
+  const raw = outer.slots?.gap ?? slot.default;
+  return Number.parseFloat(String(raw ?? "0")) || 0;
+}
+
 function autoSpaceSections(addedEntries) {
   const outer = rootOuterEntry();
   const spacer = sectionSpacerBlock();
   if (!outer || !spacer) return;
+  if (outerSectionGap(outer) > 0) return; // обёртка сама разводит секции — спейсер дал бы двойной отступ
   const heightSlot = (spacer.slots || []).find((slot) => slot.id === "height");
   const spacerEntry = (height) => createEntry(spacer, {
     parentUid: outer.uid,
@@ -1488,7 +1504,15 @@ function addToCanvas(block, options = {}) {
     explicitSlots: opts.explicitSlots,
     recipeInstanceId: opts.recipeInstanceId,
   });
-  insertEntryAfterSiblings(entry, opts.afterUid, opts.beforeUid);
+  // Секция без указанного места — над футером письма, а не под ним.
+  let beforeUid = opts.beforeUid;
+  if (beforeUid == null && opts.afterUid == null && placement === "section" && parent && placementOf(blockForEntry(parent)) === "outer") {
+    const siblings = childrenOf(parent.uid, slot.id);
+    const last = siblings[siblings.length - 1];
+    const lastBlock = blockForEntry(last);
+    if (last && (/footer/i.test(String(last.blockId)) || (lastBlock?.tags || []).includes("footer"))) beforeUid = last.uid;
+  }
+  insertEntryAfterSiblings(entry, opts.afterUid, beforeUid);
   // Разделитель, который человек вытянул из каталога (или агент поставил сам), — осознанный.
   if (!opts.recipeInstanceId) markManualDivider(entry);
   opts.onEntry?.(entry);
