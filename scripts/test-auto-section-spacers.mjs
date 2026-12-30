@@ -77,7 +77,7 @@ vm.runInContext(`{ const o = rootOuterEntry(); const sp = createEntry(blockById(
   insertEntryAfterSiblings(sp, childrenOf(o.uid, "sections")[2].uid); finishCanvasMutation(null); }`, sandbox);
 assert.deepEqual(order(), ["iq-section-spacer:30", "card", "iq-section-spacer:12", "card"], "два авто-разделителя подряд → один");
 vm.runInContext(`{ const o = rootOuterEntry(); const cards = childrenOf(o.uid, "sections").filter((e) => e.blockId === "card"); state.canvas = state.canvas.filter((e) => e.uid !== cards[1].uid); finishCanvasMutation(null); }`, sandbox);
-assert.deepEqual(order(), ["iq-section-spacer:30", "card", "iq-section-spacer:12"], "удалили секцию — разделители не копятся");
+assert.deepEqual(order(), ["iq-section-spacer:30", "card"], "удалили последнюю секцию — под ней ничего нет, и разделителя нет");
 reset(); add("card"); add("iq-section-spacer"); add("iq-section-spacer");
 assert.equal(order().filter((x) => x.startsWith("iq-section-spacer")).length, 3, "два разделителя, вытянутых руками, + отбивка сверху — все остаются");
 console.log("✓ не больше одного разделителя подряд (кроме поставленных руками)");

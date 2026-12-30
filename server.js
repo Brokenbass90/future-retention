@@ -187,6 +187,7 @@ import {
   EMAIL_CLIP_LIMIT_KIB,
   EMAIL_WEIGHT_LIMIT_EXCEEDED,
 } from "./src/workbench-release-preflight.js";
+import { normalizeCampaign } from "./src/campaign-links.js";
 import {
   createPreviewBuildCoordinator,
   createPreviewBuildKey,
@@ -17803,7 +17804,14 @@ const server = http.createServer(async (request, response) => {
         // export=true — readable HTML without the canvas block markers (ZIP).
         const previewLocale = resolveVendorLocale(body?.locale);
         const exportMode = body?.export === true;
-        const previewKey = createPreviewBuildKey({ blocks, sourceBrand: _skBrand, sourceMail: _skMail, locale: previewLocale, exportMode });
+        // Метка кампании — как при сохранении в базу. В живом превью недописанную
+        // метку пропускаем, в выгрузке (ZIP, UCC, MoEngage) неверная — ошибка.
+        let campaign = String(body?.campaign || "").trim();
+        try { campaign = normalizeCampaign(campaign); } catch (error) {
+          if (exportMode) { sendJson(response, 400, { error: error.message }); return; }
+          campaign = "";
+        }
+        const previewKey = createPreviewBuildKey({ blocks, sourceBrand: _skBrand, sourceMail: _skMail, locale: previewLocale, exportMode, campaign });
         // Stable, content-derived temp names make duplicate requests share the
         // same build without leaking the constructor's ever-growing live token
         // into thousands of temp directories.
@@ -17820,6 +17828,7 @@ const server = http.createServer(async (request, response) => {
                 brand,
                 mailName: buildMailName,
                 blocks,
+                campaign,
                 destRoot: tmpDir,
                 markBlocks: !exportMode,
                 preserveSkeletonPreheader: Boolean(_skPath),

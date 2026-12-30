@@ -1156,6 +1156,18 @@ function pushCanvasUndo() {
   const btn = document.getElementById("undoBtn");
   if (btn) btn.disabled = _canvasUndo.length === 0;
 }
+/**
+ * История ⌘Z у каждого письма пакета своя. С общей «Отменить» после переключения
+ * вкладки ставило на холст другое письмо — и оно сохранялось вместо открытого.
+ */
+const _undoByMail = new Map();
+function switchCanvasUndo({ reset = false, from = "", key = "" } = {}) {
+  if (reset) _undoByMail.clear();
+  else if (from) _undoByMail.set(from, _canvasUndo);
+  _canvasUndo = (key && _undoByMail.get(key)) || [];
+  const btn = document.getElementById("undoBtn");
+  if (btn) btn.disabled = _canvasUndo.length === 0;
+}
 function undoCanvas() {
   if (!_canvasUndo.length) return;
   let prev;
@@ -1186,7 +1198,8 @@ function ensureOuterForMutation() {
  *   • несколько разделителей подряд → остаётся один (линия важнее пустого
  *     места); разделители, которые человек поставил сам (manualDivider), не трогаем;
  *   • разделитель первым или последним внутри секции — лишний (у секции свои
- *     поля), если его не поставили руками.
+ *     поля), если его не поставили руками;
+ *   • разделитель последним в письме — тоже: под ним ничего нет.
  * «Сам» — человек вытянул разделитель из каталога, вставил копию или передвинул
  * его; агент ставит разделители осознанно — тоже «сам». Авто-спейсеры, части
  * комбо и старые письма без отметки — правило выравнивает.
@@ -1229,6 +1242,11 @@ function normalizeDividers() {
     if (parent && placementOf(blockForEntry(parent)) !== "outer") {
       const live = list.filter((e) => !remove.has(String(e.uid)));
       if (live.length > 1) for (const e of [live[0], live[live.length - 1]]) if (isDividerEntry(e) && !e.manualDivider) remove.add(String(e.uid));
+    } else if (parent) {
+      // Конец письма: под последней секцией ничего нет — и разделителя нет (остаётся после удаления секции).
+      const live = list.filter((e) => !remove.has(String(e.uid)));
+      const tail = live[live.length - 1];
+      if (live.length > 1 && isDividerEntry(tail) && !tail.manualDivider) remove.add(String(tail.uid));
     }
   }
   if (!remove.size) return 0;
@@ -3510,6 +3528,9 @@ function canvasToBlocks(options) {
  * Поле пустое — ничего не трогаем, ссылки остаются как в блоках.
  */
 function campaignPayload() {
+  // У писем пакета метка своя — имя письма (afftrack=mail_<письмо>). Общая метка
+  // (например, оставшаяся от мастера) сделала бы ссылки всех писем одинаковыми.
+  if (window.RetKitConstructorLocales?.batch) return {};
   const value = ($("campaignName")?.value || "").trim();
   return value ? { campaign: value } : {};
 }
@@ -4899,12 +4920,20 @@ function constructorBuildLocale(locale) {
 }
 
 /** ZIP: читаемый (не минифицированный) HTML локали без служебных меток холста. */
-async function buildLocaleHtml(locale) {
-  const blocks = localizeCanvasBlocks(canvasToBlocks(), locale);
+/** Что-то посчитать по другому холсту (письмо пакета), не показывая его: только синхронно. */
+function withCanvas(canvas, fn) {
+  if (!Array.isArray(canvas)) return fn();
+  const shown = state.canvas;
+  state.canvas = canvas;
+  try { return fn(); } finally { state.canvas = shown; }
+}
+
+async function buildLocaleHtml(locale, { canvas = null, name = "" } = {}) {
+  const blocks = withCanvas(canvas, () => localizeCanvasBlocks(canvasToBlocks(), locale));
   const res = await fetch("/api/compose-preview", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mailName: `${$("mailName").value || "mail"}-${locale}`, blocks, locale: constructorBuildLocale(locale), export: true, ...campaignPayload(), ...sourceSkeletonPayload() }),
+    body: JSON.stringify({ mailName: `${name || $("mailName").value || "mail"}-${locale}`, blocks, locale: constructorBuildLocale(locale), export: true, ...campaignPayload(), ...sourceSkeletonPayload() }),
   });
   const data = await res.json();
   if (!res.ok || !data.ok) throw new Error(`${locale}: ${data.error || res.status}`);
@@ -5162,8 +5191,12 @@ function mountConstructorLocales() {
     },
     // Пакет: у каждого письма своя копия мастера — холст целиком.
     getCanvas: () => JSON.parse(JSON.stringify(state.canvas)),
-    setCanvas: (canvas, { quiet = false } = {}) => {
+    // undo: push — обычная правка (⌘Z вернёт), switch — другое письмо пакета (у каждого
+    // своя история), reset — новый пакет или возврат мастера.
+    setCanvas: (canvas, { quiet = false, undo = "", from = "", key = "" } = {}) => {
       if (!Array.isArray(canvas)) return;
+      if (undo === "push") pushCanvasUndo();
+      else if (undo) switchCanvasUndo({ reset: undo === "reset", from, key });
       state.canvas = JSON.parse(JSON.stringify(canvas));
       for (const e of state.canvas) if (typeof e?.uid === "number" && Number.isFinite(e.uid)) state._uidCounter = Math.max(state._uidCounter, e.uid + 1);
       state.selectedUid = null;
@@ -5423,6 +5456,7 @@ async function agentRelayLoop() {
           const url = String(args.url || "");
           if (command.tool === "goto" && !/^\/(workbench|constructor)(\?|$)/.test(url)) reply = { ok: false, error: "goto: только страницы студии." };
           else if (state.canvas.length && !args.discard) reply = { ok: false, error: `На холсте письмо «${$("mailName")?.value?.trim() || "без имени"}» (${state.canvas.length} блоков). Если его не нужно сохранять — повторите с discard=true; иначе пусть человек сначала нажмёт Save mail.` };
+          else if (command.tool === "open_mail" && window.RetKitConstructorLocales?.batch) reply = { ok: false, error: `В конструкторе открыт пакет (${window.RetKitConstructorLocales.batch.items.length} писем) — другое письмо закроет его вместе с правками. Пусть человек выгрузит пакет и нажмёт «🗑 Удалить пакет».` };
           else if (command.tool === "goto") { reply = { ok: true, result: { started: true, url } }; setTimeout(() => { window.location.href = url; }, 60); }
           else {
             const check = await fetch(`/api/constructor/parse-email?brand=${encodeURIComponent(args.brand || "")}&mail=${encodeURIComponent(args.mail || "")}`).then((r) => r.json()).catch((e) => ({ ok: false, error: String(e?.message || e) }));
@@ -5448,8 +5482,8 @@ async function agentRelayLoop() {
             const i = Number.isInteger(args.item) ? args.item : items.findIndex((it) => it.slug === String(args.item) || it.title === String(args.item));
             if (i < 0 || !items[i]) reply = { ok: false, error: `Письма «${args.item}» в пакете нет. Есть: ${items.map((it) => it.slug).join(", ")}` };
             else {
-              api.switchItem(i);
-              await waitForLivePreview(15000);
+              // Уже открытое письмо не пересобирается — ждать превью нечего (раньше агент терял 15 с).
+              if (i !== api.batch.current) { api.switchItem(i); await waitForLivePreview(15000); }
               reply = { ok: true, result: { opened: items[i].slug, index: i, mailName: $("mailName")?.value?.trim() || "", blocks: state.canvas.length } };
             }
           } else if (args.action === "place") {
@@ -5479,7 +5513,7 @@ async function agentRelayLoop() {
           } else if (args.action === "locale") {
             // Тексты локали открытого письма: без blocks/subject — прочитать; с ними — записать целиком.
             const data = api.data;
-            const code = String(args.locale || "").toLowerCase();
+            const code = args.locale ? api.localeKey(args.locale) || String(args.locale) : "";
             if (!code) reply = { ok: true, result: { ref: data.ref, locales: Object.fromEntries(Object.entries(data.locales).map(([k, v]) => [k, { subject: data.subjects?.[k] || "", blocks: v }])) } };
             else if (args.blocks == null && args.subject == null) reply = data.locales[code] ? { ok: true, result: { locale: code, subject: data.subjects?.[code] || "", blocks: data.locales[code], reference: data.locales[data.ref] } } : { ok: false, error: `локали ${code} нет` };
             else {
@@ -6198,6 +6232,12 @@ async function loadParsedEmail(brand, mail) {
     const blockedReason = parsedEmailLoadBlockReason(d);
     if (blockedReason) { alert(blockedReason); return false; }
     if (!d.ok || !Array.isArray(d.blocks) || !d.blocks.length) { alert("Не удалось разобрать письмо: " + (d.error || "пусто")); return false; }
+    // Открыт пакет: загруженное письмо встало бы на место письма пакета и сохранилось в нём.
+    const pack = window.RetKitConstructorLocales?.batch;
+    if (pack) {
+      if (!confirm(`Открыт пакет: ${pack.items.length} писем. Другое письмо закроет пакет со всеми правками. Продолжить?`)) return false;
+      window.RetKitConstructorLocales.closeBatch();
+    }
     const defs = d.source === "studio-model" ? (d.defs || []) : d.blocks;
     const existing = new Set(state.library.map((b) => `${b.source || ""}:${b.id}`));
     for (const rawDef of defs) {
@@ -6340,6 +6380,7 @@ function saveCanvasState() {
       sourceSkeleton: state.sourceSkeleton || null,
       mailName: document.getElementById("mailName")?.value || "",
       mailSubject: state.mailSubject || "",
+      campaign: document.getElementById("campaignName")?.value || "",
       parsedDefs,
       _uidCounter: state._uidCounter,
       schemaVersion: 2,
@@ -6367,6 +6408,8 @@ function restoreCanvasState() {
       const nameInput = document.getElementById("mailName");
       if (nameInput && d.mailName) nameInput.value = d.mailName;
       state.mailSubject = String(d.mailSubject || "");
+      const campaignInput = document.getElementById("campaignName");
+      if (campaignInput && d.campaign) campaignInput.value = d.campaign;
       renderCanvas(); renderInspector(); syncPaletteToSelection(); scheduleLivePreview();
     }
   } catch (e) { /* ignore */ }
@@ -6521,18 +6564,18 @@ async function transferBatchToCode() {
   if (!batch?.items?.length) { alert("Пакета нет — перетащите папку с письмами на мастер."); return; }
   const ws = browserWorkspaceId();
   const brand = "X_preview";
-  const keep = batch.current;
+  // Снимок писем: холст на экране во время переноса не меняется.
+  const items = api.itemsSnapshot();
   const out = [];
   const failed = [];
-  for (let i = 0; i < batch.items.length; i += 1) {
-    api.switchItem(i);
-    const item = api.batch.items[i];
-    const data = api.data;
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    const data = item.data;
     const slug = item.slug;
     const ns = `${slug.replace(/-/g, "_")}_${ws}`.replace(/[^A-Za-z0-9_]/g, "_");
-    flashCanvasHint(`«Код»: ${i + 1}/${batch.items.length} — ${item.title}`, 3000);
+    flashCanvasHint(`«Код»: ${i + 1}/${items.length} — ${item.title}`, 3000);
     try {
-      const blocks = JSON.parse(JSON.stringify(canvasToBlocks()).replace(/\$\{\{\s*([A-Za-z0-9_-]+)\.block_/g, (m, name) => (name === data.name ? "${{ " + ns + ".block_" : m)));
+      const blocks = JSON.parse(JSON.stringify(withCanvas(item.canvas, () => canvasToBlocks())).replace(/\$\{\{\s*([A-Za-z0-9_-]+)\.block_/g, (m, name) => (name === data.name ? "${{ " + ns + ".block_" : m)));
       const mailName = `${slug}-${ws}`;
       const res = await fetch("/api/compose-save", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -6562,7 +6605,6 @@ async function transferBatchToCode() {
       failed.push(`${item.title}: ${error.message}`);
     }
   }
-  api.switchItem(keep);
   if (!out.length) { alert("Не перенеслось ни одно письмо:\n" + failed.join("\n")); return; }
   try { localStorage.setItem("retkit-code-batch-v1", JSON.stringify({ brand, master: api.batch?.master || "", items: out, current: 0, createdAt: Date.now() })); } catch {}
   if (failed.length) alert(`Перенесено ${out.length}, не перенеслось ${failed.length}:\n${failed.join("\n")}`);
@@ -6570,6 +6612,8 @@ async function transferBatchToCode() {
 }
 
 document.getElementById("clearCanvasBtn")?.addEventListener("click", clearCanvas);
+// Метка кампании видна в ссылках превью и переживает F5.
+document.getElementById("campaignName")?.addEventListener("input", () => scheduleLivePreview());
 
 /* ─── Ссылки письма в одном списке ───────────────────────────────────────────
    Ссылки разбросаны по слотам десятка блоков, и найти их все, кликая по

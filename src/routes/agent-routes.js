@@ -91,6 +91,39 @@ const BROWSER_ONLY = new Set([
 const AGENT_JOBS = new Map();
 const AGENT_RESPONSE_BUDGET_MS = 24_000;
 
+/** Коды локалей UCC отличаются от студийных: zh → cn, sv → se, nb → no; регион отбрасывается (pt_BR → pt). */
+const UCC_LOCALE = { zh: "cn", sv: "se", nb: "no" };
+export function uccLocaleCode(code) {
+  const base = String(code || "").toLowerCase().split(/[_-]/)[0];
+  return UCC_LOCALE[base] || base;
+}
+
+/** Письма конструктора → письма для моста UCC + что мешает записи. */
+export function uccItems(exported, { names = {}, prefix = "" } = {}) {
+  const problems = [];
+  const blockers = [];
+  const byName = new Map();
+  const items = exported.map((it) => {
+    const name = String(names[it.slug] || `${prefix}${it.slug}`);
+    if (it.problems?.length) problems.push(`${it.slug}: ${it.problems.join("; ")}`);
+    if (byName.has(name)) blockers.push(`письма ${byName.get(name)} и ${it.slug} уходят под одним именем «${name}»`);
+    else byName.set(name, it.slug);
+    const taken = new Map();
+    const locales = (it.locales || []).map((l) => {
+      const code = uccLocaleCode(l.code);
+      if (taken.has(code)) blockers.push(`${it.slug}: ${taken.get(code)} и ${l.code} — одна локаль UCC «${code}»`);
+      else taken.set(code, l.code);
+      const left = [...new Set(String(l.html || "").match(/\$\{\{[^}]*\}\}\$/g) || [])];
+      if (left.length) blockers.push(`${it.slug}/${l.code}: нет текста для ${left.slice(0, 3).join(", ")}`);
+      // Новое письмо в UCC — копия образца: без своей темы в нём осталась бы тема образца.
+      if (!String(l.subject || "").trim()) blockers.push(`${it.slug}/${l.code}: нет темы`);
+      return { code, subject: l.subject, html: prettyHtml(l.html) };
+    });
+    return { name, locales };
+  });
+  return { items, problems, blockers };
+}
+
 export function registerAgentRoutes(router, deps) {
   const { repoRoot, readRequestBody, isReadOnly, apiKey } = deps;
   const rawSendJson = deps.sendJson;
@@ -418,18 +451,20 @@ export function registerAgentRoutes(router, deps) {
       const body = await readRequestBody(request);
       const token = request.retkitActor?.token || "";
       const env = String(body?.env || "int").toLowerCase() === "prod" ? "prod" : "int";
-      const exported = await callRelay(token, "batch", { action: "export", only: Array.isArray(body?.only) ? body.only : null }, { channel: "constructor", timeoutMs: 170_000 });
+      const exported = await callRelay(token, "batch", { action: "export", only: Array.isArray(body?.only) ? body.only : null }, { channel: "constructor", timeoutMs: 9 * 60_000 }); // большой пакет собирается минутами
       if (!exported?.ok) { sendJson(response, 200, exported?.error ? exported : { ok: false, error: "Конструктор не ответил — откройте его и повторите." }); return; }
       const names = body?.names && typeof body.names === "object" ? body.names : {};
       const prefix = String(body?.prefix || "");
-      const items = (exported.result?.items || []).map((it) => ({
-        name: String(names[it.slug] || `${prefix}${it.slug}`),
-        locales: it.locales.map((l) => ({ code: l.code, subject: l.subject, html: prettyHtml(l.html) })),
-      }));
+      const { items, problems, blockers } = uccItems(exported.result?.items || [], { names, prefix });
       if (!items.length) { sendJson(response, 200, { ok: false, error: "Нечего переносить: в конструкторе нет писем с локалями." }); return; }
-      const problems = (exported.result?.items || []).filter((it) => it.problems?.length).map((it) => `${it.slug}: ${it.problems.join("; ")}`);
+      // Ворота: письмо с ${{ batch.block_03 }}$ вместо текста или два письма под одним именем в UCC не уходят.
+      if (blockers.length && body?.dryRun !== true) {
+        sendJson(response, 200, { ok: false, error: `В UCC ничего не отправлено. Сначала исправить: ${blockers.join("; ")}. Или передайте only без этих писем.` });
+        return;
+      }
       const reply = await callRelay(token, "create_templates", { env, like: body?.like, params: body?.params || {}, items, dryRun: body?.dryRun === true }, { channel: "ucc", timeoutMs: 9 * 60_000 });
       if (reply?.ok && problems.length) reply.result = { ...reply.result, studioProblems: problems };
+      if (reply?.ok && blockers.length) reply.result = { ...reply.result, blockers, note: "Пока есть blockers, запись в UCC не пройдёт." };
       sendJson(response, 200, reply);
     } catch (error) {
       sendJson(response, 500, { ok: false, error: error.message });

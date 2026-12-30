@@ -66,9 +66,25 @@
     try {
       if (batch) root.localStorage?.setItem(BATCH_KEY, JSON.stringify(batch));
       else root.localStorage?.removeItem(BATCH_KEY);
-    } catch {}
+      storeWarned = false;
+    } catch {
+      // Место в браузере кончилось: пакет живёт только до закрытия вкладки. Молчать нельзя.
+      if (!storeWarned) { storeWarned = true; host?.toast?.('⚠ Пакет не помещается в память браузера: после F5 правки пропадут. Выгрузите ZIP или разбейте пакет на части.'); }
+    }
   }
-  const slugOf = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mail';
+  let storeWarned = false;
+  // Кириллица в имени папки («Депозит») — латиницей: иначе у всех таких писем было бы одно имя «mail».
+  const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
+  const slugOf = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/[а-яё]/g, (c) => TRANSLIT[c] ?? '')
+    .normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'mail';
+  /** Имя письма, которого ещё нет в пакете: одинаковые имена затёрли бы друг друга в ZIP, «Коде» и UCC. */
+  function uniqueSlug(title, taken) {
+    const base = slugOf(title);
+    let slug = base;
+    for (let n = 2; taken.has(slug); n += 1) slug = `${base}-${n}`;
+    taken.add(slug);
+    return slug;
+  }
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
   const pad = (n) => String(n).padStart(2, '0');
@@ -96,6 +112,50 @@
     return m ? m[1] : base;
   }
 
+  /** Локаль с регионом из имени файла: pt_BR.txt → pt_BR, 10651_PT_BR_APPROVED.txt → pt_BR, pt.txt → ''. */
+  function regionalCodeOf(filename) {
+    const base = String(filename || '').replace(/\.(txt|json)$/i, '');
+    const m = base.match(/^(?:\d+_)?([a-z]{2})[-_]([a-z]{2})(?:[-_]|$)/i);
+    return m && LANG_CODES.includes(m[1].toLowerCase()) ? `${m[1].toLowerCase()}_${m[2].toUpperCase()}` : '';
+  }
+  /**
+   * Файлы письма → локали. Регион отбрасывается (en_US → en), пока он не нужен, чтобы различить
+   * два файла одного языка: pt.txt и pt_BR.txt — это две локали, а не одна поверх другой.
+   */
+  function assignLocales(entries) {
+    const groups = new Map();
+    for (const file of entries) {
+      const code = localeCodeOf(file.name);
+      if (!groups.has(code)) groups.set(code, []);
+      groups.get(code).push(file);
+    }
+    const out = []; const dropped = [];
+    for (const [code, list] of groups) {
+      // Имя без региона — главное (pt.txt), дальше «родной» регион (pt_PT), дальше по порядку.
+      const rank = (f) => { const r = regionalCodeOf(f.name); return !r ? 0 : r.toLowerCase() === `${code}_${code}` ? 1 : 2; };
+      const sorted = [...list].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+      const taken = new Set();
+      sorted.forEach((file, i) => {
+        const as = i === 0 ? code : regionalCodeOf(file.name);
+        if (!as || taken.has(as)) { dropped.push(`${file.name}: локаль ${code} уже взята из ${sorted[0].name} — файл не загружен`); return; }
+        taken.add(as);
+        out.push({ file, code: as });
+      });
+    }
+    return { files: out, dropped };
+  }
+
+  /** То, что при загрузке молча сдвинуло бы или обрезало тексты: {{переменная}} в теме или внутри блока. */
+  function txtProblems(text) {
+    const out = [];
+    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const first = lines.find((l) => l.trim()) || '';
+    const m = first.match(/^\s*[\p{L}][\p{L}\p{M} ]{0,29}:\s*(.*)$/u);
+    if (m && /\{\{[^{}]*\}\}/.test(m[1]) && m[1].replace(/\{\{[^{}]*\}\}/g, '').trim()) out.push('в теме {{переменная}} — она встала отдельным текстом и сдвинула остальные; уберите её из файла и впишите тему в поле Subject');
+    if (/\{\{(?:(?!\}\})[\s\S])*\{\{/.test(String(text || ''))) out.push('{{ внутри {{ }} — текст обрезан на вложенной или незакрытой скобке');
+    return out;
+  }
+
   /** TXT: {{ блок }} {{ блок }}…; JSON (email-base): значения по порядку ключей. */
   function parseLocale(text, filename) {
     if (/\.json$/i.test(filename)) {
@@ -105,7 +165,12 @@
         else if (Array.isArray(v)) v.forEach(walk);
         else if (v && typeof v === 'object') Object.keys(v).sort().forEach((k) => walk(v[k]));
       };
-      walk(JSON.parse(text));
+      const json = JSON.parse(text);
+      // Формат базы: block_00, block_01… + subject. Тема — не текст письма, порядок — по номеру.
+      const keys = json && typeof json === 'object' && !Array.isArray(json) ? Object.keys(json).filter((k) => /^block_\d+$/.test(k)) : [];
+      if (keys.length) return keys.sort((a, b) => Number(a.slice(6)) - Number(b.slice(6))).map((k) => String(json[k] ?? ''));
+      if (json && typeof json === 'object' && !Array.isArray(json)) delete json.subject;
+      walk(json);
       return out;
     }
     const blocks = [];
@@ -143,13 +208,23 @@
   async function importFiles(fileList) {
     const files = [...(fileList || [])].filter((f) => /\.(txt|json)$/i.test(f.name));
     if (!files.length) { host?.toast?.('В папке нет .txt / .json локалей'); return; }
+    // Выбрали папку с папками писем (или пакет уже открыт) — это пакет, как при перетаскивании.
+    // Иначе одинаковые en.txt разных писем легли бы один поверх другого.
+    const folders = new Set(files.map((f) => String(f.webkitRelativePath || '').split('/').slice(0, -1).join('/')));
+    if (folders.size > 1 || batch) {
+      const list = [];
+      for (const f of files) list.push({ path: f.webkitRelativePath || f.name, name: f.name, text: await f.text() });
+      await importDropped(list);
+      return;
+    }
     const first = files[0].webkitRelativePath || '';
     const name = safeName(first.includes('/') ? first.split('/')[0] : 'mail-locales');
     const locales = {};
     const subjects = {};
     const preheaders = {};
-    const rejected = [];
-    for (const file of files) {
+    const assigned = assignLocales(files);
+    const rejected = [...assigned.dropped];
+    for (const { file, code } of assigned.files) {
       const text = await file.text();
       if (/\.txt$/i.test(file.name) && root.LocaleValidator) {
         const v = root.LocaleValidator.validate(text, file.name);
@@ -158,11 +233,13 @@
       try {
         const blocks = parseLocale(text, file.name);
         if (blocks.length) {
-          locales[localeCodeOf(file.name)] = blocks;
+          locales[code] = blocks;
           if (/\.txt$/i.test(file.name)) {
-            subjects[localeCodeOf(file.name)] = subjectFromTxt(text);
+            subjects[code] = subjectFromTxt(text);
             const pre = preheaderIndexFromTxt(text);
-            if (pre >= 0) preheaders[localeCodeOf(file.name)] = pre;
+            if (pre >= 0) preheaders[code] = pre;
+          } else {
+            try { const j = JSON.parse(text); if (typeof j?.subject === 'string') subjects[code] = j.subject; } catch {}
           }
         }
         else rejected.push(`${file.name}: нет блоков {{ }}`);
@@ -184,10 +261,12 @@
 
   /** Тексты одной папки письма ([{ name, text }]) → локали, темы, прехедер. */
   function buildSet(entries) {
-    const locales = {}; const subjects = {}; const preheaders = {}; const rejected = []; const labels = {};
-    for (const file of entries) {
+    const assigned = assignLocales(entries);
+    const locales = {}; const subjects = {}; const preheaders = {}; const rejected = [...assigned.dropped]; const labels = {};
+    for (const { file, code } of assigned.files) {
       const text = String(file.text || '');
-      if (/\.txt$/i.test(file.name) && root.RetKitBatchLayout) labels[localeCodeOf(file.name)] = root.RetKitBatchLayout.rolesFromTxt(text);
+      if (/\.txt$/i.test(file.name)) for (const p of txtProblems(text)) rejected.push(`${file.name}: ${p}`);
+      if (/\.txt$/i.test(file.name) && root.RetKitBatchLayout) labels[code] = root.RetKitBatchLayout.rolesFromTxt(text);
       if (/\.txt$/i.test(file.name) && root.LocaleValidator) {
         const v = root.LocaleValidator.validate(text, file.name);
         if (!v.ok) { rejected.push(`${file.name}: ${v.reason}`); continue; }
@@ -195,7 +274,6 @@
       try {
         const blocks = parseLocale(text, file.name);
         if (!blocks.length) { rejected.push(`${file.name}: нет блоков {{ }}`); continue; }
-        const code = localeCodeOf(file.name);
         locales[code] = blocks;
         if (/\.txt$/i.test(file.name)) {
           subjects[code] = subjectFromTxt(text);
@@ -234,57 +312,55 @@
     const groups = new Map();
     for (const f of files) {
       const parts = String(f.path || f.name).split('/').filter(Boolean);
-      const folder = parts.length >= 2 ? parts[parts.length - 2] : 'mail-locales';
+      const folder = parts.slice(0, -1).join('/') || 'mail-locales'; // полный путь: promo/welcome и system/welcome — разные письма
       if (!groups.has(folder)) groups.set(folder, []);
       groups.get(folder).push(f);
     }
+    // Название письма — имя папки; совпало у двух — с родительской папкой.
+    const leaf = (folder) => folder.split('/').pop();
+    const titleOf = (folder) => ([...groups.keys()].filter((g) => leaf(g) === leaf(folder)).length > 1 ? folder.split('/').slice(-2).join('/') : leaf(folder));
     const ns = host?.boundNamespace?.() || '';
     if (groups.size === 1) {
-      const [title, entries] = [...groups][0];
+      const [folder, entries] = [...groups][0];
+      const title = titleOf(folder);
       const set = buildSet(entries);
       if (!set.order.length) { host?.toast?.(`Локали не загружены. ${set.rejected.join('; ')}`); return; }
+      // Одна папка закрывает пакет — но не молча: вместе с ним уходят правки всех его писем.
+      if (batch && typeof root.confirm === 'function' && !root.confirm(`Открыт пакет: ${batch.items.length} писем. Одна папка «${title}» откроется отдельным письмом, а пакет со всеми правками закроется. Продолжить?`)) return;
+      const master = batch?.masterCanvas ? { canvas: batch.masterCanvas, name: batch.master } : null;
       batch = null; saveBatch();
+      // На холсте было письмо пакета, а не мастер — раскладываем на мастер.
+      if (master) { host?.setCanvas?.(master.canvas, { undo: 'reset' }); if (master.name) host?.onBatchSwitch?.({ slug: master.name, master: true }); }
       data = { name: ns || 'batch', ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock };
       active = 'original';
       save(); relint(); render();
       let bound = '';
       const laid = host?.layout?.(host.getCanvas(), set.locales[set.ref], set.labels, data.name);
-      if (laid) { host.setCanvas(laid.canvas); bound = ` Тексты разложены по ролям: ${laid.bound}.${laid.warnings.length ? ` ⚠ ${laid.warnings.join('; ')}` : ''}`; }
+      if (laid) { host.setCanvas(laid.canvas, { undo: 'push' }); bound = ` Тексты разложены по ролям: ${laid.bound}.${laid.warnings.length ? ` ⚠ ${laid.warnings.join('; ')}` : ''}`; }
       else bound = ensureBound();
-      host?.toast?.(`Локали «${title}»: ${set.order.length}.${bound}`);
+      host?.toast?.(`Локали «${title}»: ${set.order.length}.${bound}${set.rejected.length ? ` ⚠ ${set.rejected.join('; ')}` : ''}`);
       host?.onChange?.(); host?.onImported?.(data);
       return;
     }
     const name = ns || 'batch';
+    // Пакет уже открыт — на холсте не мастер, а письмо (часть блоков мастера в нём убрана).
+    // Новый пакет раскладываем на тот же мастер, а не на это письмо.
+    const masterCanvas = batch?.masterCanvas || host?.getCanvas?.() || null;
+    const masterName = batch ? batch.master : host?.mailName?.() || '';
     const items = [];
     const skipped = [];
-    for (const [title, entries] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const taken = new Set();
+    for (const [folder, entries] of [...groups].sort((a, b) => titleOf(a[0]).localeCompare(titleOf(b[0])))) {
+      const title = titleOf(folder);
       const set = buildSet(entries);
       if (!set.order.length) { skipped.push(title); continue; }
-      const refCount = set.locales[set.ref].length;
-      const problems = [...set.rejected];
-      for (const code of set.order) if (set.locales[code].length !== refCount) problems.push(`${code}: блоков ${set.locales[code].length}, в ${set.ref} — ${refCount}`);
-      for (const code of set.order) if (!set.subjects[code]) problems.push(`${code}: нет темы (Subject: …)`);
-      items.push({ title, slug: slugOf(title), problems, labels: set.labels,
-        data: { name, ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock } });
-    }
-    // Своя копия мастера на письмо: тексты по ролям (заголовок, приветствие, абзацы,
-    // подсветка, кнопка); абзацев больше — блоки копируются, меньше — лишние убираются.
-    const masterCanvas = host?.getCanvas?.() || null;
-    if (masterCanvas && host?.layout) {
-      for (const it of items) {
-        // slug — трекинг ссылок письма: afftrack=mail_<письмо>, retrack=<письмо>.
-        const laid = host.layout(masterCanvas, it.data.locales[it.data.ref], it.labels, name, it.slug);
-        it.canvas = laid.canvas;
-        it.notes = laid.warnings;
-        it.roles = laid.roles;
-      }
+      items.push(makeItem(title, set, name, masterCanvas, taken));
     }
     if (!items.length) { host?.toast?.('Ни в одной папке нет локалей'); return; }
-    batch = { ns: name, master: host?.mailName?.() || '', masterCanvas, items, current: 0 };
+    batch = { ns: name, master: masterName, masterCanvas, items, current: 0 };
     data = clone(items[0].data);
     active = data.ref;
-    if (items[0].canvas) host.setCanvas(items[0].canvas);
+    if (items[0].canvas) host.setCanvas(items[0].canvas, { undo: 'reset', key: items[0].slug });
     save(); saveBatch(); relint(); render();
     const bound = items[0].canvas ? ' Тексты разложены по ролям, у каждого письма своя копия мастера.' : ensureBound();
     host?.onBatchSwitch?.(items[0]);
@@ -293,13 +369,69 @@
     host?.toast?.(`📦 Пакет: писем ${items.length}, локалей ${new Set(items.flatMap((it) => it.data.order)).size}.${bound}${bad ? ` С замечаниями: ${bad} (наведите на вкладку).` : ''}${skipped.length ? ` Без локалей: ${skipped.join(', ')}.` : ''}`);
   }
 
+  /** Письмо пакета: локали + своя копия мастера, разложенная по ролям текстов. */
+  function makeItem(title, set, name, masterCanvas, taken) {
+    const slug = uniqueSlug(title, taken);
+    const problems = [...set.rejected];
+    const refCount = set.locales[set.ref].length;
+    for (const code of set.order) if (set.locales[code].length !== refCount) problems.push(`${code}: блоков ${set.locales[code].length}, в ${set.ref} — ${refCount}`);
+    const it = { title, slug, problems, labels: set.labels,
+      data: { name, ref: set.ref, locales: set.locales, order: set.order, subjects: set.subjects, preheaderBlock: set.preheaderBlock } };
+    const notes = slug !== slugOf(title) ? [`имя «${slugOf(title)}» в пакете уже есть — письмо выгрузится как «${slug}»`] : [];
+    // Абзацев больше — блоки копируются, меньше — лишние убираются.
+    if (masterCanvas && host?.layout) {
+      // slug — трекинг ссылок письма: afftrack=mail_<письмо>, retrack=<письмо>.
+      const laid = host.layout(masterCanvas, it.data.locales[it.data.ref], it.labels, name, slug);
+      it.canvas = laid.canvas;
+      it.notes = [...notes, ...laid.warnings];
+      it.roles = laid.roles;
+    } else it.notes = notes;
+    return it;
+  }
+
+  /** Открытое письмо — из живого холста и локалей в пакет. */
+  function stashCurrent() {
+    const it = batch?.items[batch.current];
+    if (!it) return;
+    if (data) it.data = clone(data);
+    if (it.canvas && host?.getCanvas) it.canvas = host.getCanvas();
+  }
+
+  /**
+   * Собрать много «письмо × локаль» по две сборки сразу (столько же одновременно ведёт
+   * сервер) — пакет проверяется и выгружается вдвое быстрее. Порядок итогов — как в jobs.
+   */
+  async function inParallel(jobs, run, width = 2) {
+    const out = new Array(jobs.length);
+    let next = 0; let failed = false;
+    await Promise.all(Array.from({ length: Math.min(width, jobs.length) }, async () => {
+      while (next < jobs.length && !failed) {
+        const i = next; next += 1;
+        try { out[i] = await run(jobs[i], i); } catch (error) { failed = true; throw error; }
+      }
+    }));
+    return out;
+  }
+
+  /**
+   * HTML письма пакета на локали code. Холст и локали на экране не трогаем: подмена
+   * живёт только внутри синхронной части buildHtml (она собирает запрос), поэтому во
+   * время проверки и выгрузки человек спокойно работает с открытым письмом.
+   */
+  function buildItemHtml(it, code) {
+    const shown = data;
+    data = it.data;
+    try { return host.buildHtml(code, it.canvas ? { canvas: it.canvas, name: it.slug } : {}); }
+    finally { data = shown; }
+  }
+
   function switchItem(i) {
     if (!batch || !batch.items[i] || i === batch.current) return;
-    if (data) batch.items[batch.current].data = clone(data);
-    if (batch.items[batch.current].canvas && host?.getCanvas) batch.items[batch.current].canvas = host.getCanvas();
+    stashCurrent();
+    const from = batch.items[batch.current].slug;
     batch.current = i;
     data = clone(batch.items[i].data);
-    if (batch.items[i].canvas && host?.setCanvas) host.setCanvas(batch.items[i].canvas);
+    if (batch.items[i].canvas && host?.setCanvas) host.setCanvas(batch.items[i].canvas, { undo: 'switch', from, key: batch.items[i].slug });
     if (active !== 'original' && !data.order.includes(active)) active = data.ref;
     save(); saveBatch(); relint(); render();
     host?.onBatchSwitch?.(batch.items[i]);
@@ -311,7 +443,7 @@
     const master = batch.master;
     const masterCanvas = batch.masterCanvas;
     batch = null; saveBatch();
-    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas);
+    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas, { undo: 'reset' });
     if (master) host?.onBatchSwitch?.({ slug: master, master: true });
     render();
   }
@@ -323,7 +455,7 @@
     const masterCanvas = batch.masterCanvas;
     batch = null; saveBatch();
     data = null; active = 'original'; lint = null; save();
-    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas);
+    if (masterCanvas && host?.setCanvas) host.setCanvas(masterCanvas, { undo: 'reset' });
     if (master) host?.onBatchSwitch?.({ slug: master, master: true });
     render(); host?.onChange?.();
   }
@@ -339,7 +471,7 @@
     if (wasCurrent) {
       batch.current = Math.min(i, batch.items.length - 1);
       data = clone(batch.items[batch.current].data);
-      if (batch.items[batch.current].canvas && host?.setCanvas) host.setCanvas(batch.items[batch.current].canvas);
+      if (batch.items[batch.current].canvas && host?.setCanvas) host.setCanvas(batch.items[batch.current].canvas, { undo: 'switch', key: batch.items[batch.current].slug });
       host?.onBatchSwitch?.(batch.items[batch.current]);
     } else if (i < batch.current) batch.current -= 1;
     save(); saveBatch(); relint(); render(); host?.onChange?.();
@@ -361,7 +493,7 @@
   function fixOrder() {
     if (!batch || !host?.getCanvas || !root.RetKitBatchLayout) return 0;
     const r = root.RetKitBatchLayout.fixOrder(host.getCanvas(), batch.items[batch.current].data.name);
-    if (r.changed) { host.setCanvas(r.canvas); batch.items[batch.current].canvas = r.canvas; saveBatch(); render(); host?.onChange?.(); }
+    if (r.changed) { host.setCanvas(r.canvas, { undo: 'push' }); batch.items[batch.current].canvas = r.canvas; saveBatch(); render(); host?.onChange?.(); }
     return r;
   }
 
@@ -485,17 +617,27 @@
    * Gmail, картинки, ссылки и трекинг, RTL) и тексты, не вставшие в письмо.
    * Итог — у каждого письма: ✓ / 🟡 / 🔴 и строки «что не так».
    */
-  async function qaBatch(onProgress = () => {}) {
-    if (!batch || !host?.buildHtml) return null;
+  let qaRun = null; // { promise, label } — второй запуск (человек + агент) ждёт первый, а не идёт поверх
+  function qaBatch(onProgress = () => {}) {
+    if (!batch || !host?.buildHtml) return Promise.resolve(null);
+    if (qaRun) return qaRun.promise;
+    qaRun = { label: '🧪 …', promise: null };
+    qaRun.promise = runQa((done, total, ...rest) => {
+      qaRun.label = `🧪 ${done}/${total}`;
+      const button = typeof document !== 'undefined' ? document.querySelector('[data-act="batch-qa"]') : null;
+      if (button) button.textContent = qaRun.label;
+      onProgress(done, total, ...rest);
+    }).finally(() => { qaRun = null; saveBatch(); relint(); render(); host?.onChange?.(); });
+    return qaRun.promise;
+  }
+  async function runQa(onProgress) {
     const LL = root.RetKitLocaleLint; const TQ = root.RetKitTextQuality; const BL = root.RetKitBatchLayout;
-    const keep = batch.current;
-    if (data) batch.items[keep].data = clone(data);
-    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
-    const total = batch.items.reduce((n, it) => n + it.data.order.length, 0);
+    stashCurrent();
+    // Снимок: пока идёт проверка, письма могут править, переключать и убирать.
+    const items = batch.items.map((it) => ({ target: it, it: { ...it, data: clone(it.data) } }));
+    const total = items.reduce((n, { it }) => n + it.data.order.length, 0);
     let done = 0;
-    try {
-      for (let i = 0; i < batch.items.length; i += 1) {
-        const it = batch.items[i];
+      for (const { target, it } of items) {
         const lines = [];
         const add = (level, where, message) => lines.push({ level, where, message });
         const loc = it.data.locales;
@@ -517,28 +659,24 @@
         // Замечания раскладки «нет места для…» устарели, если все тексты уже стоят.
         for (const n of it.notes || []) if (miss.length || !/нет места/.test(n)) add('warn', 'письмо', n);
         // Сборка каждой локали и проверка готового HTML.
-        data = clone(it.data);
-        if (it.canvas && host?.setCanvas && i !== keep) host.setCanvas(it.canvas, { quiet: true });
-        else if (i === keep && batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas, { quiet: true });
-        for (const code of it.data.order) {
-          done += 1; onProgress(done, total, it.title, code);
+        // Две локали сразу; строки складываем по порядку локалей, а не по тому, кто успел первым.
+        const built = await inParallel(it.data.order, async (code) => {
+          const lines = [];
           try {
-            let html = await host.buildHtml(code);
+            let html = await buildItemHtml(it, code);
             if (host.applyRtl) html = host.applyRtl(html, code);
             for (const x of BL ? BL.htmlIssues(html, { locale: code, slug: it.slug }) : []) lines.push({ level: x.level, where: code, message: x.message, src: 'html' });
           } catch (error) {
             lines.push({ level: 'error', where: code, message: `не собралось: ${error.message}`, src: 'html' });
           }
-        }
+          done += 1; onProgress(done, total, it.title, code);
+          return lines;
+        });
+        lines.push(...built.flat());
         const errors = lines.filter((l) => l.level === 'error').length;
-        it.qa = { at: Date.now(), errors, warnings: lines.length - errors, lines: lines.slice(0, 80) };
+        target.qa = { at: Date.now(), errors, warnings: lines.length - errors, lines: lines.slice(0, 80) };
       }
-    } finally {
-      data = clone(batch.items[keep].data);
-      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
-      saveBatch(); relint(); render(); host?.onChange?.();
-    }
-    return batch.items.map((it) => ({ slug: it.slug, title: it.title, ...it.qa }));
+    return items.map(({ target }) => ({ slug: target.slug, title: target.title, ...target.qa }));
   }
 
   function showQa() {
@@ -614,29 +752,27 @@
       if (!data) throw new Error('в конструкторе нет локалей: перетащите папку письма или пакет');
       const name = (typeof document !== 'undefined' && document.getElementById('mailName')?.value?.trim()) || data.name;
       const locales = [];
-      for (const code of data.order) locales.push({ code, subject: data.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) });
+      const set = clone(data);
+      locales.push(...await inParallel(set.order, async (code) => ({ code, subject: set.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) })));
       return [{ slug: name, title: name, locales }];
     }
-    const keep = batch.current;
-    if (data) batch.items[keep].data = clone(data);
-    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
-    const want = Array.isArray(only) && only.length ? new Set(only.map(String)) : null;
+    const want = Array.isArray(only) && only.length ? only.map(String) : null;
+    const lost = (want || []).filter((w) => !batch.items.some((it) => it.slug === w || it.title === w));
+    if (lost.length) throw new Error(`в пакете нет писем: ${lost.join(', ')}. Есть: ${batch.items.map((it) => it.slug).join(', ')}`);
     const out = [];
-    try {
-      for (const item of batch.items) {
-        if (want && !want.has(item.slug) && !want.has(item.title)) continue;
-        data = clone(item.data);
-        if (item.canvas && host?.setCanvas) host.setCanvas(item.canvas, { quiet: true });
-        const locales = [];
-        for (const code of item.data.order) locales.push({ code, subject: item.data.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) });
-        out.push({ slug: item.slug, title: item.title, problems: item.problems || [], locales });
-      }
-    } finally {
-      data = clone(batch.items[keep].data);
-      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
-      render();
+    for (const item of itemsSnapshot()) {
+      if (want && !want.includes(item.slug) && !want.includes(item.title)) continue;
+      const locales = await inParallel(item.data.order, async (code) => ({ code, subject: item.data.subjects?.[code] || '', html: rtl(await buildItemHtml(item, code), code) }));
+      out.push({ slug: item.slug, title: item.title, problems: item.problems || [], locales });
     }
     return out;
+  }
+
+  /** Письма пакета, как они есть сейчас (открытое — с живым холстом). Для выгрузки: дальше их можно править. */
+  function itemsSnapshot() {
+    if (!batch) return [];
+    stashCurrent();
+    return clone(batch.items);
   }
 
   /** ZIP всего пакета: <письмо>/<локаль>/index.html + subjects.csv. */
@@ -644,39 +780,34 @@
     if (!batch || !host?.buildHtml) return;
     const bar = document.getElementById('cLocalesBar');
     const button = bar?.querySelector('[data-act="batch-zip"]');
-    const keep = batch.current;
-    if (data) batch.items[keep].data = clone(data);
-    if (batch.items[keep].canvas && host?.getCanvas) batch.items[keep].canvas = host.getCanvas();
+    const items = itemsSnapshot();
+    const master = batch.master;
     const csv = [['mail', 'locale', 'subject']];
     try {
       const JSZip = await loadJsZip();
       const zip = new JSZip();
-      const total = batch.items.reduce((n, it) => n + it.data.order.length, 0);
+      const total = items.reduce((n, it) => n + it.data.order.length, 0);
       let done = 0;
-      for (const item of batch.items) {
-        data = clone(item.data);
-        if (item.canvas && host?.setCanvas) host.setCanvas(item.canvas, { quiet: true });
-        for (const code of item.data.order) {
+      for (const item of items) {
+        await inParallel(item.data.order, async (code) => {
+          const html = await buildItemHtml(item, code);
+          zip.file(`${item.slug}/${code}/index.html`, host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
           done += 1;
           if (button) button.textContent = `⬇ ${done}/${total}`;
-          const html = await host.buildHtml(code);
-          zip.file(`${item.slug}/${code}/index.html`, host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
-          csv.push([item.slug, code, item.data.subjects?.[code] || '']);
-        }
+          if (done % 5 === 0) host?.toast?.(`ZIP пакета: собрано ${done} из ${total}`);
+        });
+        for (const code of item.data.order) csv.push([item.slug, code, item.data.subjects?.[code] || '']);
       }
       zip.file('subjects.csv', '\ufeff' + csv.map((row) => row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n'));
       const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
       const url = URL.createObjectURL(blob);
-      Object.assign(document.createElement('a'), { href: url, download: `${safeName(batch.master || 'batch')}-pack.zip` }).click();
+      Object.assign(document.createElement('a'), { href: url, download: `${safeName(master || 'batch')}-pack.zip` }).click();
       setTimeout(() => URL.revokeObjectURL(url), 2000);
-      host?.toast?.(`ZIP пакета: писем ${batch.items.length}, файлов ${total}`);
+      host?.toast?.(`ZIP пакета: писем ${items.length}, файлов ${total}`);
     } catch (error) {
       host?.toast?.(`ZIP пакета не собран: ${error.message}`);
     } finally {
-      data = clone(batch.items[keep].data);
-      if (batch.items[keep].canvas && host?.setCanvas) host.setCanvas(batch.items[keep].canvas);
       if (button) button.textContent = '⬇ ZIP пакета';
-      relint(); render();
     }
   }
 
@@ -815,7 +946,9 @@
     if (!data || !code) return;
     data.subjects = { ...(data.subjects || {}), [code]: String(text || '') };
     save();
+    if (batch) { clearTimeout(subjectTimer); subjectTimer = setTimeout(render, 400); } // точка «нет темы» на вкладке письма
   }
+  let subjectTimer = 0;
 
   /** «Локали ▾»: загрузить папку, новый набор, добавить/убрать — одно меню вместо ряда кнопок. */
   function localesMenu(hasData) {
@@ -861,11 +994,15 @@
         {
           const refN = (it.data.locales[it.data.ref] || []).length;
           const counts = it.data.order.filter((c) => c !== it.data.ref && (it.data.locales[c] || []).length !== refN).map((c) => `${c}: блоков ${(it.data.locales[c] || []).length}, в ${it.data.ref} — ${refN}`);
-          it.problems = [...(it.problems || []).filter((p) => !/^[\w-]+: блоков \d+, в [\w-]+ — \d+$/.test(p)), ...counts];
+          // Темы — тоже по текущим: вписали Subject — замечание уходит.
+          const subjects = i === batch.current && data ? data.subjects : it.data.subjects;
+          const noSubject = it.data.order.filter((c) => !String(subjects?.[c] || '').trim()).map((c) => `${c}: нет темы (Subject: …)`);
+          it.problems = [...(it.problems || []).filter((p) => !/^[\w-]+: (?:блоков \d+, в [\w-]+ — \d+|нет темы \(Subject: …\))$/.test(p)), ...counts, ...noSubject];
         }
         if (miss.length) it.problems = [...(it.problems || []).filter((p) => !/^не встали/.test(p)), `не встали в письмо: ${miss.map((n) => `block_${String(n).padStart(2, '0')}`).join(', ')}`];
         else it.problems = (it.problems || []).filter((p) => !/^не встали/.test(p));
-        if (it.qa) { if (it.qa.errors) it.problems = [...it.problems.filter((p) => !/^проверка:/.test(p)), `проверка: 🔴${it.qa.errors} 🟡${it.qa.warnings}`]; }
+        it.problems = it.problems.filter((p) => !/^проверка:/.test(p));
+        if (it.qa?.errors) it.problems.push(`проверка: 🔴${it.qa.errors} 🟡${it.qa.warnings}`);
         const roles = it.roles ? `\nТексты: ${it.roles.map((r, n) => `${String(n).padStart(2, '0')} ${r}`).join(' · ')}` : '';
         const tip = [...it.problems, ...notes].join('\n') || `${it.title}: ${it.data.order.join(', ')}${roles}`;
         const dot = it.problems.length ? '<i class="c-loc-dot error"></i>' : notes.length ? '<i class="c-loc-dot warn"></i>' : '';
@@ -876,7 +1013,7 @@
       row.className = 'c-batch-row';
       row.style.cssText = 'flex-basis:100%;display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 6px';
       row.innerHTML = `<b style="font-size:12px;white-space:nowrap">📦 Пакет · ${batch.items.length}</b><div class="c-loc-tabs" style="flex-wrap:wrap">${tabs}</div>
-        <button type="button" class="c-loc-btn" data-act="batch-qa" title="Собрать каждое письмо на каждой локали и проверить всё: локали, текст, темы, HTML, ссылки, тексты, не вставшие в письмо">🧪 Проверить пакет</button>
+        <button type="button" class="c-loc-btn" data-act="batch-qa" title="Собрать каждое письмо на каждой локали и проверить всё: локали, текст, темы, HTML, ссылки, тексты, не вставшие в письмо"${qaRun ? ' disabled' : ''}>${qaRun ? qaRun.label : '🧪 Проверить пакет'}</button>
         <button type="button" class="c-loc-btn" data-act="batch-close" title="Удалить пакет: все письма и их локали. Мастер останется на холсте">🗑 Удалить пакет</button>`;
       bar.style.flexWrap = 'wrap';
       bar.prepend(row);
@@ -891,9 +1028,8 @@
         switchItem(Number(el.dataset.batch));
       }));
       row.querySelector('[data-act="batch-qa"]')?.addEventListener('click', async (e) => {
-        const b = e.currentTarget; const label = b.textContent;
-        b.disabled = true;
-        try { await qaBatch((n, total) => { b.textContent = `🧪 ${n}/${total}`; }); } finally { b.disabled = false; b.textContent = label; }
+        e.currentTarget.disabled = true;
+        await qaBatch();
         showQa();
       });
       // 📋 Разбор открытого письма: все тексты файла по порядку (где стоят в письме),
@@ -1174,10 +1310,16 @@
     return true;
   }
 
+  /** Код локали, как он записан в наборе: PT_BR, pt-br → pt_BR; нет такой — ''. */
+  function localeKey(code) {
+    const want = String(code || '').toLowerCase().replace('-', '_');
+    return Object.keys(data?.locales || {}).find((k) => k.toLowerCase().replace('-', '_') === want) || '';
+  }
+
   /** Агент: вся локаль открытого письма целиком (порядок блоков как в эталоне) и/или тема. */
   function setLocaleBlocks(code, blocks, subject) {
     if (!data || !code) return { ok: false, error: 'нет открытых локалей' };
-    const c = String(code).toLowerCase();
+    const c = localeKey(code) || String(code);
     if (!data.locales[c]) return { ok: false, error: `локали ${c} нет. Есть: ${Object.keys(data.locales).join(', ')}` };
     if (Array.isArray(blocks)) {
       if (!blocks.length) return { ok: false, error: 'пустой список блоков' };
@@ -1381,7 +1523,7 @@
   root.RetKitConstructorLocales = {
     mount, render, importFiles, importDropped, switchItem, closeBatch, deleteBatch, removeItem, batchReport, exportBatchZip, qaBatch, showQa, unplaced, orderOf, fixOrder, localizeBlocks, resolveText, applyRtl, autoBindValue, bindingStats,
     slotPickerHtml, valueForPick, setActive, exportZip, exportSingleZip, guessLocale, subjectFromTxt, preheaderIndexFromTxt, setSubject, toggleStrings, openEditor, copyPlaceholder, afterPaste, highlightTxt,
-    markTokens, tokenIndex, setLocaleString, setLocaleBlocks, exportHtml, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
+    markTokens, tokenIndex, setLocaleString, setLocaleBlocks, localeKey, itemsSnapshot, exportHtml, ignoredKeys, setIgnored, refStrings, addLocale, newSet, addString, token: (i) => (data ? token(data.name, i) : ''),
     get active() { return data ? active : 'original'; },
     get data() { return data ? JSON.parse(JSON.stringify(data)) : null; },
     get lint() { return lint; },
