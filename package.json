@@ -19,6 +19,7 @@
     "build:mail": "node email-base/tools/build-mail.js",
     "enrich:catalog": "node scripts/enrich-block-catalog.mjs",
     "test": "node scripts/run-tests.mjs",
+    "e2e": "node e2e/run.mjs",
     "test:blocks": "node scripts/test-blocks.mjs",
     "test:constructor-tree": "node scripts/test-constructor-tree-policy.mjs && node scripts/test-compose-tree.mjs && node scripts/test-style-slots.mjs && node scripts/test-block-library-review.mjs && node scripts/test-canonical-preview-release.mjs && node scripts/test-compose-security.mjs && node scripts/test-active-base-policy.mjs",
     "test:request-limits": "node scripts/test-request-body-limits.mjs && node scripts/test-studio-chat-attachments.mjs",

@@ -17,7 +17,7 @@ import { normalizeAnalysis, createMockInspect } from "../src/inbox-test.js";
 }
 // Обычное письмо из базы: безвредное не кричит.
 {
-  const html = fs.readFileSync(new URL("../mail-review-ru.html", import.meta.url), "utf8");
+  const html = fs.readFileSync(new URL("./fixtures/client-support-mail.html", import.meta.url), "utf8");
   const r = clientSupport(html);
   assert.equal(r.errors, 0, formatClientSupport(r));
   const target = r.features.find((f) => f.title === "target attribute");
