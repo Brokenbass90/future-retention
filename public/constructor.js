@@ -1180,8 +1180,63 @@ function ensureOuterForMutation() {
   return entry;
 }
 
+/* ─── Разделители: не больше одного подряд ───────────────────────────────
+ * Разделитель — спейсер между секциями, «Отбивка» (sys-space) и «Линия»
+ * (sys-divider) внутри секции. После любой правки холста:
+ *   • несколько разделителей подряд → остаётся один (линия важнее пустого
+ *     места); разделители, которые человек поставил сам (manualDivider), не трогаем;
+ *   • разделитель первым или последним внутри секции — лишний (у секции свои
+ *     поля), если его не поставили руками.
+ * «Сам» — человек вытянул разделитель из каталога, вставил копию или передвинул
+ * его; агент ставит разделители осознанно — тоже «сам». Авто-спейсеры, части
+ * комбо и старые письма без отметки — правило выравнивает.
+ */
+function isDividerBlock(block) {
+  if (!block) return false;
+  const tags = block.tags || [];
+  // Только по меткам: iq-hold-spacer держит место под фон, iq-combo-hero-space — комбо; это не разделители.
+  if (Array.isArray(block.children) && block.children.length) return false;
+  return isSectionSpacerBlock(block) || tags.includes("inner-divider");
+}
+function isDividerEntry(entry) { return Boolean(entry) && isDividerBlock(blockForEntry(entry)); }
+const isLineDivider = (entry) => /divider/.test(String(entry?.blockId || "")) && !/spac/.test(String(entry?.blockId || ""));
+function markManualDivider(entry) { if (isDividerEntry(entry)) entry.manualDivider = true; }
+
+function normalizeDividers() {
+  const remove = new Set();
+  const lists = new Map();
+  for (const entry of state.canvas) if (entry.parentUid != null) lists.set(`${entry.parentUid}|${entry.slotId}`, [entry.parentUid, entry.slotId]);
+  for (const [parentUid, slotId] of lists.values()) {
+    const list = childrenOf(parentUid, slotId);
+    for (let i = 0; i < list.length;) {
+      if (!isDividerEntry(list[i])) { i += 1; continue; }
+      let j = i;
+      while (j < list.length && isDividerEntry(list[j])) j += 1;
+      const run = list.slice(i, j);
+      if (run.length > 1) {
+        const manual = run.filter((e) => e.manualDivider);
+        const keep = manual.length ? manual : [run.find(isLineDivider) || run[0]];
+        for (const e of run) if (!keep.includes(e)) remove.add(String(e.uid));
+      }
+      i = j;
+    }
+    const parent = entryByUid(parentUid);
+    if (parent && placementOf(blockForEntry(parent)) !== "outer") {
+      const live = list.filter((e) => !remove.has(String(e.uid)));
+      if (live.length > 1) for (const e of [live[0], live[live.length - 1]]) if (isDividerEntry(e) && !e.manualDivider) remove.add(String(e.uid));
+    }
+  }
+  if (!remove.size) return 0;
+  for (const uid of [...remove]) for (const d of descendantUids(uid)) remove.add(d);
+  state.canvas = state.canvas.filter((e) => !remove.has(String(e.uid)));
+  if (remove.has(String(state.selectedUid))) state.selectedUid = null;
+  return remove.size;
+}
+
 function finishCanvasMutation(selectedUid, catalogBlock = null, origin = null) {
   if (selectedUid != null) state.selectedUid = selectedUid;
+  const extraDividers = normalizeDividers();
+  if (extraDividers) flashCanvasHint(`Убран лишний разделитель${extraDividers > 1 ? ` (${extraDividers})` : ""} — один между блоками. Ctrl+Z — вернуть`, 3200);
   renderCanvas();
   renderInspector();
   syncPaletteToSelection();
@@ -1434,6 +1489,8 @@ function addToCanvas(block, options = {}) {
     recipeInstanceId: opts.recipeInstanceId,
   });
   insertEntryAfterSiblings(entry, opts.afterUid, opts.beforeUid);
+  // Разделитель, который человек вытянул из каталога (или агент поставил сам), — осознанный.
+  if (!opts.recipeInstanceId) markManualDivider(entry);
   opts.onEntry?.(entry);
   spaceNew();
   finishCanvasMutation(entry.uid, block, opts.origin);
@@ -1489,6 +1546,7 @@ function moveInCanvas(uid, delta) {
   const order = siblings.map((candidate) => candidate.uid);
   [order[index], order[targetIndex]] = [order[targetIndex], order[index]];
   rebuildCanvasOrder(entry.parentUid, entry.slotId, order);
+  markManualDivider(entry); // передвинул разделитель руками — значит, он нужен здесь
   finishCanvasMutation(entry.uid);
 }
 
@@ -1755,6 +1813,7 @@ function pasteBlock(targetUid, { inside = false } = {}) {
   const created = instantiateClipboard(clip, { parentUid, slotId });
   if (!created.length) { _canvasUndo.pop(); flashCanvasHint("Нечего вставлять"); return; }
   state.canvas.push(...created);
+  created.forEach(markManualDivider); // вставленная копия разделителя — решение человека
   if (afterUid != null) {
     const siblings = childrenOf(parentUid, slotId).map((e) => e.uid);
     const rootUid = created[0].uid;
@@ -2169,6 +2228,7 @@ function wireCanvasDnd() {
       pushCanvasUndo();
       moving.parentUid = parent.uid;
       moving.slotId = slot.id;
+      markManualDivider(moving);
       moveSubtreeBefore(moving.uid, context.beforeUid && !sameUid(context.beforeUid, moving.uid) ? context.beforeUid : null);
       finishCanvasMutation(moving.uid);
       return;
