@@ -9,7 +9,7 @@
  * человеку «обновите страницу», а агенту статус говорит то же самое.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +17,12 @@ const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 
 function computeBuildId() {
   const hash = createHash("sha1");
-  for (const file of ["workbench.js", "constructor.js", "relay.js"]) {
-    try { hash.update(readFileSync(path.join(publicDir, file))); } catch { hash.update(file); }
+  // Все скрипты, стили и страницы студии: деплой, который меняет только
+  // constructor-locales.js или batch-layout.js, — тоже новая версия вкладки.
+  const files = readdirSync(publicDir).filter((name) => /\.(js|css|html)$/.test(name)).sort();
+  for (const file of files) {
+    hash.update(file);
+    try { hash.update(readFileSync(path.join(publicDir, file))); } catch { /* файл исчез между чтением списка и файла */ }
   }
   return hash.digest("hex").slice(0, 10);
 }

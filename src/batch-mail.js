@@ -38,9 +38,13 @@ const LOCALE_RE = /^[a-z]{2}(?:_[A-Za-z]{2,4})?$/;
 const TOKEN_RE = /\$\{\{\s*([A-Za-z0-9_-]+)\.block_(\d+)\s*\}\}\$/g;
 const TEMPLATE_EXT = /\.(?:pug|jade|html)$/i;
 
+const TRANSLIT = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya" };
+
 /** Имя письма из имени папки: «Password Reset» → password-reset. */
 export function mailSlug(name) {
-  return String(name || "").trim().toLowerCase()
+  return String(name || "").trim().toLowerCase().normalize("NFC")
+    .replace(/[а-яё]/g, (c) => TRANSLIT[c] ?? "") // «Депозит» → depozit, как в конструкторе
+    .normalize("NFKD").replace(/\p{M}/gu, "") // Depósito → deposito, а не dep-sito
     .replace(/^mail-/, "")
     .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 }
@@ -62,7 +66,8 @@ export function subjectFromTxt(raw) {
   const text = String(raw || "").replace(/\r\n?/g, "\n");
   const outside = text.replace(/\{\{[\s\S]*?\}\}/g, "\n");
   for (const line of outside.split("\n")) {
-    const m = line.match(/^\s*[\p{L}][\p{L}\p{M} ]{0,29}:\s*(.+?)\s*$/u);
+    // (\S.*?) — подпись блока «Title: {{…}}» без самого блока пуста и темой не считается.
+    const m = line.match(/^\s*[\p{L}][\p{L}\p{M} ]{0,29}:\s*(\S.*?)\s*$/u);
     if (m && m[1]) return m[1];
   }
   return "";

@@ -28,8 +28,9 @@
 
   // Tag/pattern signatures that almost certainly mean "this is not a locale".
   const HTML_HINTS_RE = /<\/?(?:html|body|head|table|div|tr|td|tbody|thead|tfoot|p|h[1-6]|script|style|meta|link)\b/i;
-  const JS_HINTS_RE = /\b(?:function|const|let|var|=>|require\(|import\s|module\.exports|console\.log)\b/;
-  const CSS_RULE_RE = /^\s*\.?[\w-]+\s*\{[^}]*[a-z-]+:\s*[^;]+;[^}]*\}/m;
+  // Только настоящий код, а не слова: «let us know», «Hesabınızda para var», «function» — обычный текст письма.
+  const JS_HINTS_RE = /\bfunction\s*[\w$]*\s*\([^)]*\)\s*\{(?!\{)|\b(?:const|let|var)\s+[\w$]+\s*=(?!=)|=>\s*[{(]|\brequire\(\s*['"]|\bimport\b[^\n]*\bfrom\s*['"]|\bmodule\.exports\b|\bconsole\.log\s*\(/;
+  const CSS_RULE_RE = /^\s*[.#]?[\w-]+\s*\{(?!\{)[^}]*[a-z-]+:\s*[^;]+;[^}]*\}/m;
 
   function ext(filename) {
     if (!filename) return '';
