@@ -146,13 +146,13 @@ export default {
     await ready(page);
     await pick(page, "microservice_name", "retention");
     await page.click(`${DLG} [data-a=check]`);
-    await page.waitForSelector(`${DLG} >> text=нужна версия 0.31.0`, { timeout: 60_000 });
+    await page.waitForSelector(`${DLG} >> text=нужна версия 0.32.0`, { timeout: 60_000 });
     assert.equal(await page.$(`${DLG} [data-a=create]`), null);
   },
 
   "окно UCC: старое расширение — ссылка на обновление": async (t) => {
     await open(t, { old: true });
     await t.page.waitForSelector(`${DLG} a[href$="retkit-ucc-export.user.js"]`);
-    assert.match(await t.page.textContent(DLG), /нужна версия 0\.31\.0/);
+    assert.match(await t.page.textContent(DLG), /нужна версия 0\.32\.0/);
   },
 };

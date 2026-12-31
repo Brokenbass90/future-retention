@@ -46,22 +46,25 @@ function relayFor(token, channel) {
  */
 const REPEATABLE = new Set(["status", "options", "list_templates", "read_email", "check_placeholders", "preview_text", "lint_locales"]);
 const REDELIVER_MS = 5_000;
-const repeatable = (command) => REPEATABLE.has(command.tool) || (command.tool === "create_templates" && command.args?.dryRun === true);
+const readOnly = (command) => REPEATABLE.has(command.tool) || (command.tool === "create_templates" && command.args?.dryRun === true);
 
 /** Команда ушла в опрос; если ответа нет, а во вкладке уже новый опрос, — выдать ему ещё раз. */
 function handOver(relay, waiter, command) {
   const entry = relay.pending.get(command.id);
   if (entry) {
     entry.command = command;
+    entry.claims = waiter.claims === true;
     entry.deliveredAt = Date.now();
     entry.times = (entry.times || 0) + 1;
-    if (repeatable(command) && entry.times < 3) setTimeout(() => redeliver(relay), REDELIVER_MS + 50).unref?.();
+    if (repeatable(entry) && entry.times < 3) setTimeout(() => redeliver(relay), REDELIVER_MS + 50).unref?.();
   }
-  waiter(command);
+  waiter(entry?.claims ? { ...command, claim: true } : command);
 }
+/** Чтение — всегда; запись — только если вкладка умеет говорить «беру» и не сказала: значит, точно не начинала. */
+const repeatable = (entry) => readOnly(entry.command) || (entry.claims && !entry.claimed);
 function lostCommand(relay) {
   for (const entry of relay.pending.values()) {
-    if (entry.command && repeatable(entry.command) && entry.times < 3 && Date.now() - entry.deliveredAt >= REDELIVER_MS) return entry.command;
+    if (entry.command && repeatable(entry) && entry.times < 3 && Date.now() - entry.deliveredAt >= REDELIVER_MS) return entry.command;
   }
   return null;
 }
@@ -89,6 +92,8 @@ export function relayStatus(token, channel = "moengage") {
   return {
     online: relayOnline(token, Date.now(), channel),
     lastPollAt: relay?.lastPollAt || 0,
+    // Команда на запись в работе: дошла ли до вкладки (окно «Создать письма в UCC» показывает это человеку).
+    writing: [...(relay?.pending.values() || [])].filter((e) => !e.command || !readOnly(e.command)).map((e) => ({ taken: Boolean(e.claimed || (e.command && !e.claims)) }))[0] || null,
     moengage: relay?.status || null,
   };
 }
@@ -98,7 +103,7 @@ export function relayStatus(token, channel = "moengage") {
  * @param {{ onClose?: (drop: () => void) => void }} [options] — onClose: сообщить, что соединение закрылось
  * @returns {Promise<object|null>} команда или null, если работы не было
  */
-export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel = "moengage", onClose = null } = {}) {
+export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel = "moengage", onClose = null, claims = false } = {}) {
   const relay = relayFor(token, channel);
   relay.lastPollAt = Date.now();
   if (status && typeof status === "object") relay.status = { ...status, at: Date.now() };
@@ -108,11 +113,20 @@ export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel
       relay.waiters = relay.waiters.filter((item) => item !== waiter);
       resolve(null);
     }, waitMs);
+    waiter.claims = claims;
     relay.waiters.push(waiter);
     onClose?.(() => { relay.waiters = relay.waiters.filter((item) => item !== waiter); clearTimeout(timer); resolve(null); });
     deliver(relay);
     redeliver(relay);
   });
+}
+
+/** Вкладка говорит «беру команду». false — её уже взяла другая: выполнять нельзя. */
+export function claimRelay(token, id, channel = "moengage") {
+  const entry = relays.get(keyOf(token, channel))?.pending.get(String(id || ""));
+  if (!entry?.command || (entry.claimed && !readOnly(entry.command))) return false;
+  entry.claimed = true;
+  return true;
 }
 
 /** Ответ расширения на команду. */

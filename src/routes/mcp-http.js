@@ -20,7 +20,7 @@
 import { createRetkitMcpServer } from "../../mcp/retkit-mcp-server.mjs";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { mcpKeyFromUrl, verifyMcpKey, noteMcpSeen, publicOrigin } from "../mcp-link.js";
-import { pollRelay, resolveRelay } from "../relay.js";
+import { claimRelay, pollRelay, resolveRelay } from "../relay.js";
 import { BUILD_ID } from "../build-id.js";
 
 /**
@@ -138,10 +138,11 @@ export async function handleMcpHttp(request, response, { port, env = process.env
     const channel = DIRECT_CHANNELS.has(payload.channel) ? payload.channel : "moengage";
     if (direct.action === "poll") {
       const status = payload.status && typeof payload.status === "object" ? { ...payload.status, direct: true } : null;
-      const command = await pollRelay(directToken, status, { channel, waitMs: 20_000, onClose: (drop) => response.on("close", drop) });
+      const command = await pollRelay(directToken, status, { channel, waitMs: 20_000, claims: payload.claims === true, onClose: (drop) => response.on("close", drop) });
       json(200, { ok: true, command, build: BUILD_ID });
       return;
     }
+    if (payload.claim === true) { json(200, { ok: claimRelay(directToken, payload.id, channel) }); return; }
     const done = resolveRelay(directToken, payload.id, {
       ok: payload.ok === true,
       result: payload.result ?? null,

@@ -1,6 +1,6 @@
 // Вкладку UCC обновили (F5): прежний опрос ещё висит, но команда должна дойти до новой вкладки.
 import assert from "node:assert/strict";
-import { callRelay, pollRelay, resolveRelay } from "../src/relay.js";
+import { callRelay, claimRelay, pollRelay, resolveRelay } from "../src/relay.js";
 
 const opts = { channel: "ucc", waitMs: 15000 };
 const call = (token, tool, args = {}) => callRelay(token, tool, args, { channel: "ucc", timeoutMs: 12000 });
@@ -41,5 +41,20 @@ const call = (token, tool, args = {}) => callRelay(token, tool, args, { channel:
   assert.equal((await read).result, 1);
   assert.equal(await never, null, "создание писем второй раз не выдаётся");
   assert.equal((await write).ok, false);
+}
+// Вкладка умеет «беру» (UCC Export 0.32): потерянная до «беру» запись доходит до новой вкладки, взятая — одна.
+{
+  const claims = { ...opts, claims: true };
+  const dead = pollRelay("r5", {}, claims);
+  const write = call("r5", "create_templates", { items: [{}] });
+  const lost = await dead;
+  assert.equal(lost.claim, true);
+  const again = await pollRelay("r5", {}, claims);
+  assert.equal(again?.id, lost.id, "запись, которую никто не взял, выдана ещё раз");
+  assert.equal(claimRelay("r5", again.id, "ucc"), true);
+  assert.equal(claimRelay("r5", lost.id, "ucc"), false, "второй раз ту же запись взять нельзя");
+  assert.equal(await pollRelay("r5", {}, { ...claims, waitMs: 6500 }), null, "взятая запись не выдаётся");
+  resolveRelay("r5", again.id, { ok: true }, "ucc");
+  assert.equal((await write).ok, true);
 }
 console.log("✓ связь: обновление вкладки не теряет команду, запись не повторяется");

@@ -265,7 +265,7 @@
       }
     }
     const explain = (message) => {
-      if (/неизвестная команда|старая версия/.test(message)) return `В этом браузере старый RetKit UCC Export — нужна версия 0.31.0. <a href="${INSTALL}" target="_blank" rel="noopener">Переустановите в Tampermonkey</a>, затем обновите вкладку UCC и нажмите «Повторить».`;
+      if (/неизвестная команда|старая версия/.test(message)) return `В этом браузере старый RetKit UCC Export — нужна версия 0.32.0. <a href="${INSTALL}" target="_blank" rel="noopener">Переустановите в Tampermonkey</a>, затем обновите вкладку UCC и нажмите «Повторить».`;
       if (/не на связи/.test(message)) return `UCC не на связи. Откройте <a href="${UCC}" target="_blank" rel="noopener">UCC INT</a> в этом же браузере, подождите 10 секунд и нажмите «Повторить».`;
       if (/не ответила вовремя/.test(message)) return "UCC не ответил. Обновите вкладку UCC INT (Cmd+Shift+R), подождите 10 секунд и нажмите «Повторить».";
       return esc(message);
@@ -335,11 +335,23 @@
     }
     async function create() {
       if (!planned()) return;
-      st.error = ""; st.busy = "Перейдите во вкладку UCC INT и нажмите там «Создать в INT»"; render();
+      st.error = ""; st.busy = "Отправляю в UCC…"; render();
+      // Дошла ли команда до UCC — видно здесь, а не гадать у пустой вкладки.
+      const started = Date.now();
+      const watch = setInterval(async () => {
+        try {
+          const s = await fetch("/api/relay/status?channel=ucc").then((r) => r.json());
+          if (!st.busy || !alive()) return;
+          if (s.writing?.taken) st.busy = "UCC получил письма. В любой вкладке UCC INT появится окно — нажмите там «Создать в INT»";
+          else if (Date.now() - started > 15000) st.busy = "UCC пока не забрал письма: откройте вкладку UCC INT и подождите несколько секунд";
+          const el = foot.querySelector("[data-status]"); if (el) el.textContent = st.busy;
+        } catch { /* связь моргнула — спросим ещё раз */ }
+      }, 2000);
       try {
         const r = await call("/api/agent/ucc-create", payload({ dryRun: false }), alive);
         if (r.cancelled) st.cancelled = true; else { st.results = r.results || []; toast(`UCC INT: готово писем ${st.results.filter((x) => !x.error).length} из ${st.results.length}`); }
       } catch (error) { st.error = explain(error.message); }
+      clearInterval(watch);
       st.busy = ""; render();
     }
 
