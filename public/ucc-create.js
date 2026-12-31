@@ -206,7 +206,7 @@
       const rows = st.letters.map((l, i) => {
         const plan = planned() && l.on ? st.plan.items.find((x) => x.name === nameOf(l)) : null;
         const result = l.on && st.results?.find((x) => x.name === nameOf(l));
-        const blockers = (planned() && st.plan.blockers || []).filter((b) => b.startsWith(`${l.slug}/`) || b.startsWith(`${l.slug}:`));
+        const blockers = planned() ? blockersOf(l) : [];
         const lines = [];
         if (result) {
           if (result.error) lines.push(`<div class="bad">✕ ${esc(result.error)}</div>`);
@@ -245,11 +245,18 @@
       <table><thead><tr><th style="width:28px">${st.letters.length > 1 ? `<input type="checkbox" data-all aria-label="Выделить все"${many && many === usable ? " checked" : ""}${st.busy ? " disabled" : ""}>` : ""}</th><th style="width:28%">Имя в UCC</th><th style="width:20%">Microservice</th><th>Локали</th><th style="width:28%">Что будет</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
       const lack = missing();
       const blocked = planned() && (st.plan.blockers || []).length;
+      // Одна кнопка — всегда следующий шаг: проверить → (убрать сломанные) → создать → готово.
+      const broken = planned() ? brokenLetters() : [];
+      const step = st.results ? (done === st.results.length ? "close" : "check") : !planned() ? "check" : blocked && broken.length && broken.length < chosen().length ? "drop" : blocked ? "check" : "create";
       const canCreate = !st.busy && planned() && !blocked && !st.results && (!ready || st.allowReady);
-      foot.innerHTML = `<span class="${st.busy ? "" : lack.length || blocked ? "warn" : "muted"}" data-status>${esc(st.busy || (lack.length ? `Выберите: ${lack.join(", ")}` : blocked ? "Исправьте красное или уберите письмо (✕)" : planned() ? "Проверено, можно создавать" : "Сначала проверка: в UCC ничего не пишется"))}</span>
+      foot.innerHTML = `<span class="${st.busy ? "" : lack.length || blocked ? "warn" : "muted"}" data-status>${esc(st.busy || (lack.length ? `Выберите: ${lack.join(", ")}` : blocked ? "Письма с красным не уйдут: уберите их или исправьте тексты" : planned() ? "Шаг 2 из 2: проверено, можно создавать" : "Шаг 1 из 2: проверка, в UCC ничего не пишется"))}</span>
         ${ready && !st.results ? `<label class="bad"><input type="checkbox" data-ready${st.allowReady ? " checked" : ""}> перезаписать Ready-письма: ${ready}</label>` : ""}<span class="sp"></span>
-        <button type="button" data-a="check"${st.busy || lack.length ? " disabled" : ""}>Проверить</button>
-        <button type="button" class="main" data-a="create"${canCreate ? "" : " disabled"}>Создать в INT: ${chosen().length}</button>`;
+        <button type="button" class="main" data-a="${step}"${st.busy || (step === "check" && lack.length) || (step === "create" && !canCreate) ? " disabled" : ""}>${{
+          check: `${st.results ? "Проверить ещё раз" : "Проверить"}: ${chosen().length}`,
+          drop: `Убрать письма с ошибками: ${broken.length}`,
+          create: `Создать в INT: ${chosen().length}`,
+          close: "Готово",
+        }[step]}</button>`;
       body.scrollTop = top;
       if (focus) {
         const attr = ["name", "pick", "combo"].find((k) => focus[k] !== undefined);
@@ -312,6 +319,20 @@
       } catch (error) { st.error = explain(error.message); }
       st.busy = ""; render();
     }
+    const blockersOf = (l) => (st.plan?.blockers || []).filter((b) => b.startsWith(`${l.slug}/`) || b.startsWith(`${l.slug}:`));
+    const brokenLetters = () => chosen().filter((l) => blockersOf(l).length);
+    /** Убрать письма, которые мост не примет; остальные уже проверены — второй раз не собираем. */
+    function dropBroken() {
+      const bad = brokenLetters();
+      const names = new Set(bad.map(nameOf));
+      const gone = new Set(bad.flatMap(blockersOf));
+      const slugs = new Set(bad.map((l) => l.slug));
+      bad.forEach((l) => { l.on = false; l.pick = false; });
+      st.built = st.built.filter((x) => !slugs.has(x.slug));
+      st.plan = { ...st.plan, items: st.plan.items.filter((x) => !names.has(x.name)), blockers: st.plan.blockers.filter((b) => !gone.has(b)) };
+      st.planKey = key();
+      render();
+    }
     async function create() {
       if (!planned()) return;
       st.error = ""; st.busy = "Перейдите во вкладку UCC INT и нажмите там «Создать в INT»"; render();
@@ -342,6 +363,7 @@
       else if (a === "reload") load();
       else if (a === "unpick") { st.letters.forEach((l) => { l.pick = false; }); render(); }
       else if (a === "check") check();
+      else if (a === "drop") dropBroken();
       else if (a === "create") create();
     });
     function close() {

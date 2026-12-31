@@ -11,10 +11,10 @@ const OPTIONS = {
     { like: 20, example: "fraud", brand_id: 2, company_id: 6, microservice_name: "antifraud", email_category_id: 1, email_sender_id: 8, count: 2 }],
 };
 /** Вкладка UCC понарошку: exists — письма, которые на стенде уже есть; old — расширение 0.28. */
-async function open({ page, base }, { exists = {}, old = false, cancel = false, noService = false } = {}) {
+async function open({ page, base }, { exists = {}, old = false, cancel = false, noService = false, files = readPack("batch-samples/system-5") } = {}) {
   await openConstructor(page, base);
   await buildMaster(page);
-  await dropPack(page, readPack("batch-samples/system-5"));
+  await dropPack(page, files);
   await page.evaluate(({ OPTIONS, exists, old, cancel, noService }) => {
     window.__ucc = [];
     const post = (url, body) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -81,7 +81,7 @@ export default {
     await pick(page, "service:3", "billing");
     await page.fill(`${DLG} [data-name="4"]`, "my-own-name");
     await page.click(`${DLG} [data-toggle="0"]`);
-    assert.equal(await page.isDisabled(`${DLG} [data-a=create]`), true, "без проверки не создаём");
+    assert.equal(await page.$(`${DLG} [data-a=create]`), null, "без проверки не создаём");
     await check(page);
     assert.equal((await sent(page, false)).length, 0, "проверка ничего не пишет");
     if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace(".png", "-plan.png") });
@@ -107,7 +107,7 @@ export default {
     await check(page);
     assert.equal(await page.isDisabled(`${DLG} [data-a=create]`), false);
     await page.fill(`${DLG} [data-name="0"]`, "other");
-    assert.equal(await page.isDisabled(`${DLG} [data-a=create]`), true);
+    assert.equal(await page.$(`${DLG} [data-a=create]`), null, "после правки — снова проверка");
     await page.fill(`${DLG} [data-name="1"]`, "other");
     assert.match(await page.textContent(`${DLG} [data-status]`), /разные имена/);
   },
@@ -125,6 +125,21 @@ export default {
     await page.waitForSelector(`${DLG} >> text=В UCC ничего не изменилось`);
   },
 
+  "окно UCC: письмо с ошибкой не держит остальные — «Убрать письма с ошибками»": async (t) => {
+    const { page } = t;
+    await open(t, { files: readPack("batch-samples/extended").filter((f) => /account-blocked|bonus-gift|kyc-approved/.test(f.path)) });
+    await ready(page);
+    await pick(page, "microservice_name", "retention");
+    await check(page);
+    assert.match(await page.textContent(DLG), /account-blocked\/pt: нет текста/);
+    await page.click(`${DLG} [data-a=drop]`);
+    await page.click(`${DLG} [data-a=create]`);
+    await page.waitForSelector(`${DLG} >> text=Готово: 2 из 2`, { timeout: 30_000 });
+    assert.deepEqual((await sent(page, false))[0].items.map((i) => i.name), ["bonus-gift", "kyc-approved"]);
+    await page.click(`${DLG} footer [data-a=close]`);
+    assert.equal(await page.$(DLG), null);
+  },
+
   "окно UCC: 0.30 не умеет микросервис письма — не создаём": async (t) => {
     const { page } = t;
     await open(t, { noService: true });
@@ -132,7 +147,7 @@ export default {
     await pick(page, "microservice_name", "retention");
     await page.click(`${DLG} [data-a=check]`);
     await page.waitForSelector(`${DLG} >> text=нужна версия 0.31.0`, { timeout: 60_000 });
-    assert.equal(await page.isDisabled(`${DLG} [data-a=create]`), true);
+    assert.equal(await page.$(`${DLG} [data-a=create]`), null);
   },
 
   "окно UCC: старое расширение — ссылка на обновление": async (t) => {
