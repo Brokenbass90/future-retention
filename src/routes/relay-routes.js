@@ -21,7 +21,7 @@ export function registerRelayRoutes(router, { sendJson, readRequestBody }) {
     const token = tokenOf(request);
     if (!token) { sendJson(response, 503, { ok: false, error: "Студия не узнала браузер" }); return; }
     const body = await readRequestBody(request).catch(() => ({}));
-    const command = await pollRelay(token, body?.status || null, { channel: body?.channel });
+    const command = await pollRelay(token, body?.status || null, { channel: body?.channel, onClose: (drop) => response.on("close", drop) });
     sendJson(response, 200, { ok: true, command, build: BUILD_ID });
   });
 

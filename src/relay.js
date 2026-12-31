@@ -40,11 +40,42 @@ function relayFor(token, channel) {
   return relay;
 }
 
-function deliver(relay) {
-  while (relay.queue.length && relay.waiters.length) {
-    const waiter = relay.waiters.shift();
-    waiter(relay.queue.shift());
+/**
+ * Команды, которые можно выдать второй раз: они только читают. Запись (создание
+ * писем, правка MoEngage) не повторяется никогда — иначе она выполнится дважды.
+ */
+const REPEATABLE = new Set(["status", "options", "list_templates", "read_email", "check_placeholders", "preview_text", "lint_locales"]);
+const REDELIVER_MS = 5_000;
+const repeatable = (command) => REPEATABLE.has(command.tool) || (command.tool === "create_templates" && command.args?.dryRun === true);
+
+/** Команда ушла в опрос; если ответа нет, а во вкладке уже новый опрос, — выдать ему ещё раз. */
+function handOver(relay, waiter, command) {
+  const entry = relay.pending.get(command.id);
+  if (entry) {
+    entry.command = command;
+    entry.deliveredAt = Date.now();
+    entry.times = (entry.times || 0) + 1;
+    if (repeatable(command) && entry.times < 3) setTimeout(() => redeliver(relay), REDELIVER_MS + 50).unref?.();
   }
+  waiter(command);
+}
+function lostCommand(relay) {
+  for (const entry of relay.pending.values()) {
+    if (entry.command && repeatable(entry.command) && entry.times < 3 && Date.now() - entry.deliveredAt >= REDELIVER_MS) return entry.command;
+  }
+  return null;
+}
+function redeliver(relay) {
+  const command = relay.waiters.length ? lostCommand(relay) : null;
+  if (command) handOver(relay, relay.waiters.pop(), command);
+}
+
+/**
+ * Команду получает самый свежий опрос. Вкладку обновили (F5) — её прежний опрос ещё
+ * висит до 20 с, и раньше он забирал команду в никуда: «не ответила вовремя».
+ */
+function deliver(relay) {
+  while (relay.queue.length && relay.waiters.length) handOver(relay, relay.waiters.pop(), relay.queue.shift());
 }
 
 /** Расширение на связи: окно связи опрашивало студию только что. */
@@ -64,13 +95,13 @@ export function relayStatus(token, channel = "moengage") {
 
 /**
  * Окно связи спрашивает: «есть для меня работа?» Ждёт до 20 секунд.
+ * @param {{ onClose?: (drop: () => void) => void }} [options] — onClose: сообщить, что соединение закрылось
  * @returns {Promise<object|null>} команда или null, если работы не было
  */
-export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel = "moengage" } = {}) {
+export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel = "moengage", onClose = null } = {}) {
   const relay = relayFor(token, channel);
   relay.lastPollAt = Date.now();
   if (status && typeof status === "object") relay.status = { ...status, at: Date.now() };
-  if (relay.queue.length) return Promise.resolve(relay.queue.shift());
   return new Promise((resolve) => {
     const waiter = (command) => { clearTimeout(timer); resolve(command); };
     const timer = setTimeout(() => {
@@ -78,6 +109,9 @@ export function pollRelay(token, status = null, { waitMs = POLL_WAIT_MS, channel
       resolve(null);
     }, waitMs);
     relay.waiters.push(waiter);
+    onClose?.(() => { relay.waiters = relay.waiters.filter((item) => item !== waiter); clearTimeout(timer); resolve(null); });
+    deliver(relay);
+    redeliver(relay);
   });
 }
 

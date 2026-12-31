@@ -138,7 +138,7 @@ export async function handleMcpHttp(request, response, { port, env = process.env
     const channel = DIRECT_CHANNELS.has(payload.channel) ? payload.channel : "moengage";
     if (direct.action === "poll") {
       const status = payload.status && typeof payload.status === "object" ? { ...payload.status, direct: true } : null;
-      const command = await pollRelay(directToken, status, { channel, waitMs: 20_000 });
+      const command = await pollRelay(directToken, status, { channel, waitMs: 20_000, onClose: (drop) => response.on("close", drop) });
       json(200, { ok: true, command, build: BUILD_ID });
       return;
     }

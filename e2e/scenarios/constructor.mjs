@@ -66,7 +66,8 @@ export default {
     assert.deepEqual(out, { en: false, ar: true, ur: true });
     await page.evaluate(() => RetKitConstructorLocales.setActive("ar"));
     await settle(page);
-    assert.equal(await page.evaluate(() => /dir="rtl"/.test(document.getElementById("liveFrame").contentDocument.documentElement.outerHTML)), true);
+    // Фрейм превью перезагружается сам — ждём готовый документ.
+    await page.waitForFunction(() => /dir="rtl"/.test(document.getElementById("liveFrame")?.contentDocument?.documentElement?.outerHTML || ""), null, { timeout: 15_000 });
   },
 
   "пустая локаль и файл без текстов: объяснение, остальное загружено": async (t) => {

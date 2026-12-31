@@ -260,6 +260,7 @@
     const explain = (message) => {
       if (/неизвестная команда|старая версия/.test(message)) return `В этом браузере старый RetKit UCC Export — нужна версия 0.31.0. <a href="${INSTALL}" target="_blank" rel="noopener">Переустановите в Tampermonkey</a>, затем обновите вкладку UCC и нажмите «Повторить».`;
       if (/не на связи/.test(message)) return `UCC не на связи. Откройте <a href="${UCC}" target="_blank" rel="noopener">UCC INT</a> в этом же браузере, подождите 10 секунд и нажмите «Повторить».`;
+      if (/не ответила вовремя/.test(message)) return "UCC не ответил. Обновите вкладку UCC INT (Cmd+Shift+R), подождите 10 секунд и нажмите «Повторить».";
       return esc(message);
     };
 
