@@ -99,7 +99,7 @@ export function uccLocaleCode(code) {
 }
 
 /** Письма конструктора → письма для моста UCC + что мешает записи. */
-export function uccItems(exported, { names = {}, prefix = "" } = {}) {
+export function uccItems(exported, { names = {}, prefix = "", services = {} } = {}) {
   const problems = [];
   const blockers = [];
   const byName = new Map();
@@ -119,7 +119,7 @@ export function uccItems(exported, { names = {}, prefix = "" } = {}) {
       if (!String(l.subject || "").trim()) blockers.push(`${it.slug}/${l.code}: нет темы`);
       return { code, subject: l.subject, html: prettyHtml(l.html) };
     });
-    return { name, locales };
+    return { name, locales, ...(services[it.slug] ? { params: { microservice_name: String(services[it.slug]) } } : {}) };
   });
   return { items, problems, blockers };
 }
@@ -456,12 +456,18 @@ export function registerAgentRoutes(router, deps) {
       if (!exported?.ok) { sendJson(response, 200, exported?.error ? exported : { ok: false, error: "Конструктор не ответил — откройте его и повторите." }); return; }
       const names = body?.names && typeof body.names === "object" ? body.names : {};
       const prefix = String(body?.prefix || "");
-      const { items, problems, blockers } = uccItems(exported.result?.items || [], { names, prefix });
+      const services = body?.services && typeof body.services === "object" ? body.services : {}; // свой микросервис письма
+      const { items, problems, blockers } = uccItems(exported.result?.items || [], { names, prefix, services });
       if (!items.length) { sendJson(response, 200, { ok: false, error: "Нечего переносить: в конструкторе нет писем с локалями." }); return; }
       // Ворота: письмо с ${{ batch.block_03 }}$ вместо текста или два письма под одним именем в UCC не уходят.
       if (blockers.length && body?.dryRun !== true) {
         sendJson(response, 200, { ok: false, error: `В UCC ничего не отправлено. Сначала исправить: ${blockers.join("; ")}. Или передайте only без этих писем.` });
         return;
+      }
+      if (Object.keys(services).length && body?.dryRun !== true) {
+        const { version = "0" } = (await callRelay(token, "status", {}, { channel: "ucc", timeoutMs: 20_000 }))?.result || {};
+        const [major, minor] = String(version).split(".").map(Number);
+        if (!major && !(minor >= 31)) { sendJson(response, 200, { ok: false, error: `В UCC старая версия RetKit UCC Export (${version}): свой микросервис у письма умеет 0.31.0. Переустановите расширение и обновите вкладку UCC.` }); return; }
       }
       const reply = await callRelay(token, "create_templates", { env, like: body?.like, params: body?.params || {}, items, dryRun: body?.dryRun === true }, { channel: "ucc", timeoutMs: 9 * 60_000 });
       if (reply?.ok && problems.length) reply.result = { ...reply.result, studioProblems: problems };
