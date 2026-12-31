@@ -434,7 +434,7 @@ export function registerAgentRoutes(router, deps) {
   post("/api/agent/ucc-options", async (request, response) => {
     try {
       const body = await readRequestBody(request);
-      const reply = await callRelay(request.retkitActor?.token || "", "options", { env: body?.env || "int", brand_id: body?.brand_id }, { channel: "ucc", timeoutMs: 60_000 });
+      const reply = await callRelay(request.retkitActor?.token || "", "options", { env: body?.env || "int", brand_id: body?.brand_id, only: body?.only }, { channel: "ucc", timeoutMs: 60_000 });
       sendJson(response, 200, reply);
     } catch (error) {
       sendJson(response, 500, { ok: false, error: error.message });
@@ -451,7 +451,8 @@ export function registerAgentRoutes(router, deps) {
       const body = await readRequestBody(request);
       const token = request.retkitActor?.token || "";
       const env = String(body?.env || "int").toLowerCase() === "prod" ? "prod" : "int";
-      const exported = await callRelay(token, "batch", { action: "export", only: Array.isArray(body?.only) ? body.only : null }, { channel: "constructor", timeoutMs: 9 * 60_000 }); // большой пакет собирается минутами
+      // Окно «Создать письма в UCC» присылает уже собранные (и проверенные человеком) письма, агент — берёт из вкладки.
+      const exported = Array.isArray(body?.items) ? { ok: true, result: { items: body.items } } : await callRelay(token, "batch", { action: "export", only: Array.isArray(body?.only) ? body.only : null }, { channel: "constructor", timeoutMs: 9 * 60_000 }); // большой пакет собирается минутами
       if (!exported?.ok) { sendJson(response, 200, exported?.error ? exported : { ok: false, error: "Конструктор не ответил — откройте его и повторите." }); return; }
       const names = body?.names && typeof body.names === "object" ? body.names : {};
       const prefix = String(body?.prefix || "");

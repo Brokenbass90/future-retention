@@ -744,7 +744,7 @@
    * HTML всех локалей для переноса (UCC): пакет — каждое письмо (only — список slug),
    * без пакета — открытое письмо. → [{ slug, title, locales: [{ code, subject, html }] }]
    */
-  async function exportHtml({ only = null, current = false } = {}) {
+  async function exportHtml({ only = null, current = false, onProgress = () => {} } = {}) {
     if (current && batch) only = [batch.items[batch.current].slug];
     if (!host?.buildHtml) throw new Error('конструктор не готов');
     const rtl = (html, code) => (host.applyRtl ? host.applyRtl(html, code) : applyRtl(html, code));
@@ -753,16 +753,27 @@
       const name = (typeof document !== 'undefined' && document.getElementById('mailName')?.value?.trim()) || data.name;
       const locales = [];
       const set = clone(data);
-      locales.push(...await inParallel(set.order, async (code) => ({ code, subject: set.subjects?.[code] || '', html: rtl(await host.buildHtml(code), code) })));
+      let ready = 0;
+      locales.push(...await inParallel(set.order, async (code) => {
+        const html = rtl(await host.buildHtml(code), code);
+        onProgress(ready += 1, set.order.length);
+        return { code, subject: set.subjects?.[code] || '', html };
+      }));
       return [{ slug: name, title: name, locales }];
     }
     const want = Array.isArray(only) && only.length ? only.map(String) : null;
     const lost = (want || []).filter((w) => !batch.items.some((it) => it.slug === w || it.title === w));
     if (lost.length) throw new Error(`в пакете нет писем: ${lost.join(', ')}. Есть: ${batch.items.map((it) => it.slug).join(', ')}`);
     const out = [];
-    for (const item of itemsSnapshot()) {
-      if (want && !want.includes(item.slug) && !want.includes(item.title)) continue;
-      const locales = await inParallel(item.data.order, async (code) => ({ code, subject: item.data.subjects?.[code] || '', html: rtl(await buildItemHtml(item, code), code) }));
+    const items = itemsSnapshot().filter((item) => !want || want.includes(item.slug) || want.includes(item.title));
+    const total = items.reduce((n, item) => n + item.data.order.length, 0);
+    let done = 0;
+    for (const item of items) {
+      const locales = await inParallel(item.data.order, async (code) => {
+        const html = rtl(await buildItemHtml(item, code), code);
+        onProgress(done += 1, total);
+        return { code, subject: item.data.subjects?.[code] || '', html };
+      });
       out.push({ slug: item.slug, title: item.title, problems: item.problems || [], locales });
     }
     return out;

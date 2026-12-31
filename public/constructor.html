@@ -47,7 +47,8 @@
         <div class="tb-menu hidden" id="exportMenu" role="menu">
           <button class="tb-menu-item" id="saveBtn" type="button" title="Сохранить в email-base/X_assembled/">💾 Сохранить в базу <kbd>⌘S</kbd></button>
           <button class="tb-menu-item" id="toCodeBtn" type="button" title="Перенести собранное письмо в окно кода (workbench)">→ Открыть в «Коде»</button>
-          <button class="tb-menu-item" id="toUccBtn" type="button" title="Перенести письмо и все локали в UCC (INT или PROD)">⇄ Перенести в UCC <span>INT · PROD</span></button>
+          <button class="tb-menu-item" id="uccCreateBtn" type="button" title="Новые шаблоны в UCC INT: бренд, компания, микросервис, категория и имена для всего пакета">＋ Создать письма в UCC <span>INT, пакетом</span></button>
+          <button class="tb-menu-item" id="toUccBtn" type="button" title="Залить локали в письмо, которое в UCC уже есть (INT или PROD)">⇄ Перенести в UCC <span>в готовое письмо</span></button>
           <button class="tb-menu-item" id="toMoBtn" type="button" title="Залить локали в открытое письмо MoEngage (футер — блоками MoEngage)">→ Перенести в MoEngage <span>в открытое письмо</span></button>
           <button class="tb-menu-item" id="exportZipBtn" type="button" title="ZIP: готовый читаемый HTML каждой локали">⬇ ZIP — все локали <span>читаемый HTML</span></button>
           <div class="tb-menu-sep"></div>
@@ -285,6 +286,7 @@
   <script src="/rtl-core.js"></script>
   <script src="/inbox-test.js"></script>
   <script src="/batch-layout.js"></script>
+  <script src="/ucc-create.js"></script>
   <script src="/constructor-locales.js"></script>
   <script src="/app-version.js"></script>
   <script src="/constructor.js"></script>

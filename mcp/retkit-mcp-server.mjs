@@ -2140,17 +2140,18 @@ server.registerTool(
       "микросервис, категория, отправитель, пресет — как у него; смотрите ucc_options), params переопределяют отдельные поля. " +
       "Имя письма = slug (или names[slug], prefix). Письмо с тем же именем не дублируется — обновляются его локали. " +
       "Сначала dryRun=true (план без записи) → покажите человеку → без dryRun: у человека в UCC окно «Создать» (одно на пакет). " +
+      "Человек делает то же сам: конструктор → «Выгрузить ▾» → «＋ Создать письма в UCC». План показывает status уже существующих писем: Ready перезаписывать только по прямой просьбе. " +
       "PROD — только когда человек прямо сказал. Set as Ready не нажимается. Ответ pending + job — ждёт человека: retkit_job.",
     inputSchema: {
       env: z.enum(["int", "prod"]).optional(),
       like: z.union([z.string(), z.number()]).optional().describe("id или имя письма-образца с нужными параметрами"),
       params: z.object({
         brand_id: z.union([z.string(), z.number()]).optional(),
-        company_id: z.union([z.string(), z.number()]).optional(),
+        company_id: z.union([z.string(), z.number(), z.null()]).optional().describe("null — без компании"),
         microservice_name: z.string().optional(),
         email_category_id: z.union([z.string(), z.number()]).optional(),
         email_sender_id: z.union([z.string(), z.number()]).optional(),
-        preset_id: z.union([z.string(), z.number()]).optional(),
+        preset_id: z.union([z.string(), z.number(), z.null()]).optional().describe("null — без пресета"),
       }).optional(),
       only: z.array(z.string()).optional().describe("Только эти письма пакета (slug)."),
       names: z.record(z.string()).optional().describe("Свои имена: { slug: имя в UCC }"),

@@ -5021,6 +5021,26 @@ function syncPreheaderInput() {
     ? `Прехедер (${api.data.ref.toUpperCase()}): ${shown}\nВ каждой локали — свой текст.`
     : "Прехедер — скрытая строка рядом с темой во входящих. Текст или плейсхолдер локали ${{ набор.block_NN }}$ — тогда в каждой локали свой.";
 }
+/** Окно «Создать письма в UCC»: пакет целиком или открытое письмо (без набора локалей — на одном языке). */
+function openUccCreate() {
+  if (!state.canvas.length) { alert("Соберите письмо на холсте или перетащите пакет — тогда его можно создать в UCC."); return; }
+  const api = window.RetKitConstructorLocales;
+  const pack = api?.batch ? api.itemsSnapshot() : null;
+  const title = $("mailName")?.value?.trim() || api?.data?.name || "mail";
+  const letters = pack
+    ? pack.map((it, i) => ({ slug: it.slug, title: it.title, locales: it.data.order, problems: api.batch.items[i]?.problems || [] }))
+    : [{ slug: title, title, locales: api?.data ? api.data.order : window.RetKitStudioExport.info().locales, problems: [] }];
+  window.RetKitUccCreateWindow.open({
+    letters,
+    toast: (text) => flashCanvasHint(text, 6000),
+    build: async (only, onProgress) => {
+      if (pack || api?.data) return api.exportHtml({ only: pack ? only : null, onProgress });
+      const one = await window.RetKitStudioExport.allLocales();
+      return [{ slug: title, title, locales: one.locales }];
+    },
+  });
+}
+
 /* ─── Меню шапки: ⚙ и «Выгрузить ▾» ─────────────────────────────────────── */
 function mountTopbarMenus() {
   const pairs = [["settingsMenuBtn", "settingsMenu"], ["exportMenuBtn", "exportMenu"]];
@@ -5042,6 +5062,7 @@ function mountTopbarMenus() {
     closeEvery();
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeEvery(); });
+  $("uccCreateBtn")?.addEventListener("click", openUccCreate);
   $("toUccBtn")?.addEventListener("click", () => {
     const bridge = window.__retkitUccBridge;
     if (bridge?.openFromStudio) { bridge.openFromStudio(); return; }
