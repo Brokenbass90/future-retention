@@ -1,0 +1,11 @@
+Subject: Your email is confirmed
+
+{{Email confirmed}}
+
+{{Dear Trader,}}
+
+{{Thank you for confirming your email address.}}
+
+{{You will now receive important updates about your account.}}
+
+{{Go to account}}

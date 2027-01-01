@@ -1,0 +1,9 @@
+Objet: Réinitialisez votre mot de passe
+
+{{Réinitialisation du mot de passe}}
+
+{{Cher trader,}}
+
+{{Nous avons reçu une demande de réinitialisation de votre mot de passe. Le lien est valable 1 heure.}}
+
+{{Réinitialiser}}

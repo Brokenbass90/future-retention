@@ -1,0 +1,9 @@
+Subject: Your account is temporarily blocked
+
+{{Account blocked}}
+
+{{Dear Trader,}}
+
+{{We noticed unusual activity and blocked your account for your safety.}}
+
+{{Contact support}}

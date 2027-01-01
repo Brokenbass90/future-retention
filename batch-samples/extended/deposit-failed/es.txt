@@ -1,0 +1,11 @@
+Asunto: Tu depósito no se completó
+
+{{Depósito fallido}}
+
+{{Estimado trader:}}
+
+{{Tu banco rechazó el pago.}}
+
+{{Prueba con otra tarjeta u otro método de pago.}}
+
+{{Intentar de nuevo}}

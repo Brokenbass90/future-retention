@@ -1,0 +1,11 @@
+Subjek: Deposit Anda tidak berhasil
+
+{{Deposit gagal}}
+
+{{Trader yang terhormat,}}
+
+{{Bank Anda menolak pembayaran.}}
+
+{{Silakan coba kartu atau metode pembayaran lain.}}
+
+{{Coba lagi}}

@@ -1,0 +1,13 @@
+Objet: Un cadeau vous attend
+
+Title: {{Un cadeau pour vous}}
+
+{{Cher trader,}}
+
+{{Nous avons ajouté un cadeau à votre compte.}}
+
+{{Tradez n'importe quel actif pour l'utiliser.}}
+
+Highlight: {{Le cadeau expire dimanche.}}
+
+Button: {{Obtenir le cadeau}}

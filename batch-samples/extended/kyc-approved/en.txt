@@ -1,0 +1,11 @@
+Subject: Your documents are approved
+
+{{Documents approved}}
+
+{{Dear Trader,}}
+
+{{We have checked your documents and verified your account.}}
+
+{{You can now deposit and withdraw without limits.}}
+
+{{Go to account}}

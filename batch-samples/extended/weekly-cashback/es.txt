@@ -1,0 +1,11 @@
+Asunto: Tu cashback semanal: 30,50 $
+
+{{Cashback semanal}}
+
+{{Estimado trader:}}
+
+{{Hemos abonado 30,50 $ en tu cuenta.}}
+
+{{Es el 5 % de tu volumen de trading esta semana.}}
+
+{{Ver saldo}}

@@ -1,0 +1,11 @@
+Subject: Your withdrawal is complete
+
+{{Withdrawal completed}}
+
+{{Dear Trader,}}
+
+{{Your withdrawal request has been processed.}}
+
+{{Depending on your payment method, the funds may take up to 3 business days to arrive.}}
+
+{{View details}}

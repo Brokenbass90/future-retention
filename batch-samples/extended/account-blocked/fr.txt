@@ -1,0 +1,9 @@
+Objet: Votre compte est temporairement bloqué
+
+{{Compte bloqué}}
+
+{{Cher trader,}}
+
+{{Nous avons détecté une activité inhabituelle et bloqué votre compte par sécurité.}}
+
+{{Contacter le support}}

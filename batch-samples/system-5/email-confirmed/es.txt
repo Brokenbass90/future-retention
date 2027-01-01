@@ -1,0 +1,11 @@
+Asunto: Tu correo está confirmado
+
+{{Correo confirmado}}
+
+{{Estimado trader:}}
+
+{{Gracias por confirmar tu dirección de correo electrónico.}}
+
+{{A partir de ahora recibirás avisos importantes sobre tu cuenta.}}
+
+{{Ir a mi cuenta}}

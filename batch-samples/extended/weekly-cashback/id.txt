@@ -1,0 +1,11 @@
+Subjek: Cashback mingguan Anda: $25.50
+
+{{Cashback mingguan}}
+
+{{Trader yang terhormat,}}
+
+{{Kami telah menambahkan $25.50 ke akun Anda.}}
+
+{{Itu adalah 5% dari volume trading Anda minggu ini.}}
+
+{{Lihat saldo}}

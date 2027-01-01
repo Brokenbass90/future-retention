@@ -1,0 +1,15 @@
+Subject: We could not verify your documents
+
+{{Documents not accepted}}
+
+{{Dear Trader,}}
+
+{{Unfortunately, we could not accept the documents you uploaded.}}
+
+{{The photo was blurry or part of the document was cut off.}}
+
+{{Please upload a clear photo of the whole document.}}
+
+Note: {{Verification usually takes up to 24 hours.}}
+
+{{Upload again}}

@@ -1,0 +1,11 @@
+Objet: Votre cashback hebdomadaire : 25,50 $
+
+{{Cashback hebdomadaire}}
+
+{{Cher trader,}}
+
+{{Nous avons crédité 25,50 $ sur votre compte.}}
+
+{{Cela représente 5 % de votre volume de trading cette semaine.}}
+
+{{Voir le solde}}

@@ -1,0 +1,13 @@
+Subject: A gift is waiting in your account
+
+Title: {{A gift for you}}
+
+{{Dear Trader,}}
+
+{{We have added a gift to your account.}}
+
+{{Trade any asset to use it.}}
+
+Highlight: {{The gift expires on Sunday.}}
+
+Button: {{Claim gift}}

@@ -1,0 +1,9 @@
+Assunto: Redefina sua senha
+
+{{Redefinir senha}}
+
+{{Caro trader,}}
+
+{{Recebemos um pedido para redefinir sua senha. O link é válido por 1 hora.}}
+
+{{Redefinir senha}}

@@ -1,0 +1,9 @@
+Asunto: Tu cuenta está bloqueada temporalmente
+
+{{Cuenta bloqueada}}
+
+{{Estimado trader:}}
+
+{{Detectamos una actividad inusual y bloqueamos tu cuenta por seguridad.}}
+
+{{Contactar soporte}}

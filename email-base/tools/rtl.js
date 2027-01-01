@@ -138,7 +138,9 @@ function normalizeRtlMode(opts) {
   const raw = typeof opts === 'string'
     ? opts
     : (opts && (opts.mode || opts.layout || opts.layoutMode));
-  return /^(?:mirror|full)$/i.test(String(raw || '').trim()) ? 'mirror' : 'text';
+  const value = String(raw || '').trim();
+  if (/^(?:document|arabic|arabize|full-document)$/i.test(value)) return 'document';
+  return /^(?:mirror|full)$/i.test(value) ? 'mirror' : 'text';
 }
 
 /* ─── Style flippers: text-align only, !important preserved ─────── */
@@ -764,8 +766,8 @@ function stripStaleDirRtl(html) {
 
 /* ─── Whole-document idempotency ──────────────────────────────── */
 
-const RTL_FRAGMENT_MARKER_RE = /<!--\s*retkit-rtl:v(?:1|2(?::(?:text|mirror))?)\s*-->/i;
-const RTL_V2_MARKER_RE = /<!--\s*retkit-rtl:v2:(text|mirror)\s*-->/i;
+const RTL_FRAGMENT_MARKER_RE = /<!--\s*retkit-rtl:v(?:1|2(?::(?:text|mirror|document))?)\s*-->/i;
+const RTL_V2_MARKER_RE = /<!--\s*retkit-rtl:v2:(text|mirror|document)\s*-->/i;
 
 function getAppliedRtlMode(html) {
   const marker = RTL_V2_MARKER_RE.exec(String(html || ''));
@@ -834,21 +836,382 @@ function smartMirrorButtonIcons(html) {
 
 /* ─── Public entry point ────────────────────────────────────── */
 
+/* ─── Document mode: the whole email becomes an Arabic email ─────────
+ *
+ * The way the retention team arabizes a finished English email by hand
+ * (reference pair: tests/fixtures/rtl/photo-welcome2.*):
+ *   – <html dir="rtl" lang="ar">, <body dir="rtl" style="direction: rtl; …">;
+ *   – dir="rtl" on every block (table, td, th, div, p, h1–h6, li, ul, ol), so
+ *     columns, cards, icons and store badges flow right-to-left by themselves;
+ *   – every physical side is mirrored, inline AND in <style>: text-align
+ *     left → right, padding/margin/border left ↔ right, float, the 4-value
+ *     margin/padding shorthand, align="left" → "right";
+ *   – nothing else moves: centered blocks stay centered, colours, sizes and
+ *     text are untouched, and no cell order is swapped (dir already does it).
+ * Unlike "mirror", !important declarations are mirrored too: in this mode the
+ * whole email is the RTL version, so an LTR-only !important is not intent.
+ */
+const DOC_BLOCK_TAGS = /^(?:table|td|th|div|p|h[1-6]|li|ul|ol)$/i;
+
+function swapFourValueShorthand(css) {
+  return css.replace(/\b(margin|padding)\s*:\s*([^;}\n]+)/gi, (match, prop, value) => {
+    const important = /\s*!\s*important\s*$/i.test(value) ? ' !important' : '';
+    const parts = value.replace(/\s*!\s*important\s*$/i, '').trim().split(/\s+/);
+    if (parts.length !== 4 || parts[1] === parts[3]) return match;
+    return `${prop}: ${parts[0]} ${parts[3]} ${parts[2]} ${parts[1]}${important}`;
+  });
+}
+
+function mirrorCssForDocument(css) {
+  if (!css) return css;
+  const L = '\x00DL\x00';
+  const R = '\x00DR\x00';
+  let out = css.replace(/\b(text-align\s*:\s*)(left|start)\b/gi, (_m, head) => `${head}right`);
+  out = out.replace(/\bfloat\s*:\s*(left|right)\b/gi, (_m, v) => `float: ${v.toLowerCase() === 'left' ? R : L}`);
+  out = out.replace(/\b(padding|margin|border)-(left|right)(?=\s*:|-(?:width|style|color)\s*:)/gi,
+    (_m, prop, side) => `${prop}-${side.toLowerCase() === 'left' ? R : L}`);
+  out = out.replace(/\b(left|right)(\s*:\s*[^;}\n]+)/gi, (m, side, rest, offset, all) => {
+    // Absolute offsets (left: 10px) — only as a standalone property.
+    const before = all.slice(Math.max(0, offset - 1), offset);
+    if (before && /[\w-]/.test(before)) return m;
+    return `${side.toLowerCase() === 'left' ? R : L}${rest}`;
+  });
+  out = out.replace(new RegExp(L, 'g'), 'left').replace(new RegExp(R, 'g'), 'right');
+  out = swapFourValueShorthand(out);
+  // background-position keywords, reusing the mirror pass logic.
+  out = out.replace(/\bbackground(-position)?\s*:\s*([^;}\n]+)/gi, (match, longhand, value) => {
+    if (!/\b(?:left|right)\b/.test(value.replace(/url\([^)]*\)/g, ''))) return match;
+    const swapped = value.replace(/(url\([^)]*\))|\bleft\b|\bright\b/g,
+      (m, urlPart) => (urlPart ? urlPart : (m === 'left' ? R : L)));
+    return `background${longhand || ''}: ${swapped}`;
+  });
+  return out.replace(new RegExp(L, 'g'), 'left').replace(new RegExp(R, 'g'), 'right');
+}
+
+function setAttr(attrs, name, value, { overwrite = false } = {}) {
+  const re = new RegExp(`\\s${name}\\s*=\\s*(["'])[\\s\\S]*?\\1|\\s${name}\\s*=\\s*[^\\s"'>]+`, 'i');
+  if (re.test(attrs)) return overwrite ? attrs.replace(re, ` ${name}="${value}"`) : attrs;
+  return ` ${name}="${value}"${attrs}`;
+}
+
+/* ─── Illustration cards: text goes RTL, the picture stays put ──────
+ * A card whose background is a large illustration anchored to one side
+ * ("right bottom", "right center", background-size 200–460px) keeps its
+ * text column on the opposite side by design. Mirroring such a card moves
+ * the text onto the picture. So inside it RetKit changes only the text:
+ * the card gets dir="ltr" (stops the inherited RTL from re-flowing the
+ * column), every paragraph/heading inside gets dir="rtl" + text-align:right,
+ * and neither the background position nor any side is swapped.
+ * Small side icons with padding reserved for them (icon 56px + padding-left
+ * 70px) are a different pattern — those mirror as a whole, icon and text.
+ */
+const ILLUSTRATION_MIN_PX = 120;
+const VOID_TAGS = /^(?:area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/i;
+const DOC_TEXT_TAGS = /^(?:p|h[1-6]|li)$/i;
+
+function readStyle(attrs) {
+  const m = String(attrs || '').match(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+  return m ? m[2] : '';
+}
+
+function backgroundSidePx(style, cssByClass, classes) {
+  // background shorthand / background-position with a left|right keyword, plus size.
+  const sources = [style, ...classes.map((c) => cssByClass.get(c) || '')];
+  let side = '';
+  let size = 0;
+  let pad = { left: 0, right: 0 };
+  for (const css of sources) {
+    const bg = css.match(/\bbackground(?:-position)?\s*:\s*([^;}]+)/i);
+    if (bg && /url\(/i.test(css)) {
+      const kw = bg[1].replace(/url\([^)]*\)/gi, '').match(/\b(left|right)\b/i);
+      if (kw && !side) side = kw[1].toLowerCase();
+    }
+    const sz = css.match(/\bbackground-size\s*:\s*(\d+)px/i);
+    if (sz && !size) size = Number(sz[1]);
+    for (const k of ['left', 'right']) {
+      const pm = css.match(new RegExp(`\\bpadding-${k}\\s*:\\s*(\\d+)px`, 'i'));
+      if (pm) pad[k] = Math.max(pad[k], Number(pm[1]));
+    }
+  }
+  return { side, size, pad };
+}
+
+function isIllustrationCard(attrs, cssByClass) {
+  const style = readStyle(attrs);
+  const classes = (readAttr(attrs, 'class') || '').split(/\s+/).filter(Boolean);
+  if (!/url\(/i.test(style) && !classes.some((c) => /url\(/i.test(cssByClass.get(c) || ''))) return false;
+  const { side, size, pad } = backgroundSidePx(style, cssByClass, classes);
+  if (!side) return false;
+  // Icon with room reserved next to it → mirrors as one piece.
+  if (pad[side] > 0 && (!size || pad[side] >= size)) return false;
+  return !size || size >= ILLUSTRATION_MIN_PX;
+}
+
+function cssRulesByClass(html) {
+  const map = new Map();
+  const css = (String(html).match(/<style\b[^>]*>([\s\S]*?)<\/style>/gi) || []).join('\n');
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    for (const sel of m[1].split(',')) {
+      const last = sel.trim().match(/\.([\w-]+)$/);
+      if (last) map.set(last[1], `${map.get(last[1]) || ''};${m[2]}`);
+    }
+  }
+  return map;
+}
+
+function ensureTextRight(attrs) {
+  if (/\bstyle\s*=/i.test(attrs)) {
+    return attrs.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/i, (_f, q, body) => {
+      if (/\btext-align\s*:/i.test(body)) {
+        return `style=${q}${body.replace(/\b(text-align\s*:\s*)(left|start)\b/gi, (_m, h) => `${h}right`)}${q}`;
+      }
+      return `style=${q}${body.replace(/\s*;?\s*$/, ';')} text-align: right;${q}`;
+    });
+  }
+  return `${attrs} style="text-align: right;"`;
+}
+
+/* ─── Frame: wrappers that hold the whole email get NO dir ─────────────
+ * Samsung Mail (and some Android clients) lay out an RTL page from the
+ * right edge. With dir="rtl" on <html>/<body> or on the outer frame
+ * (table.body → td.center → table.container 580px), the 580px frame sticks
+ * out to the left and that part is cut off without scrolling — the Arabic
+ * email shows only half (reported 26.11, Samsung).
+ * So in document mode the frame keeps the default direction:
+ *   – <html>/<body>: lang only, no dir, no direction;
+ *   – an element is "frame" if it holds ALL visible text of the email
+ *     (the spine from body down to the section container), or it has a
+ *     fixed width ≥ 480px (width="580", width/min-width: 580px).
+ * Sections inside the frame get dir="rtl" as before, so the content still
+ * flows right-to-left.
+ */
+const FRAME_MIN_PX = 480;
+const TAG_RE_SOURCE = '<(\\/?)([a-z][\\w:-]*)([^>]*)>';
+
+function commentRanges(html) {
+  const ranges = [];
+  const re = /<!--[\s\S]*?-->/g;
+  let m;
+  while ((m = re.exec(html))) ranges.push([m.index, m.index + m[0].length]);
+  return ranges;
+}
+function inRanges(ranges, index) {
+  for (const [a, b] of ranges) { if (index < a) return false; if (index < b) return true; }
+  return false;
+}
+function isWideFixed(attrs) {
+  const w = String(attrs || '').match(/\bwidth\s*=\s*["']?(\d+)(?!\s*%)/i);
+  if (w && Number(w[1]) >= FRAME_MIN_PX) return true;
+  const style = readStyle(attrs);
+  for (const m of style.matchAll(/(?:^|[;\s])(?:min-)?width\s*:\s*(\d+)px/gi)) if (Number(m[1]) >= FRAME_MIN_PX) return true;
+  return false;
+}
+function hasVisibleText(chunk) {
+  return /\S/.test(String(chunk || '').replace(/&(?:nbsp|zwnj|zwj|#8203|#160|#xa0);/gi, ' ').replace(/[\s\u00a0\u200b-\u200d\u034f]+/g, ''));
+}
+/** Ordinals (count of opening tags, in document order) of frame elements. */
+function frameOrdinals(html) {
+  const comments = commentRanges(html);
+  const re = new RegExp(TAG_RE_SOURCE, 'gi');
+  const stack = []; // { tag, ord, hidden, skip }
+  const textIn = new Map(); // ord → text nodes inside
+  const wide = new Set();
+  const blocks = new Map(); // ord → tag
+  let total = 0;
+  let ord = -1;
+  let last = 0;
+  let m;
+  const countText = (chunk) => {
+    // Outside <body> (doctype, <!…> declarations) is not email text.
+    if (!stack.some((s) => s.tag === 'body')) return;
+    if (!hasVisibleText(String(chunk).replace(/<![^>]*>/g, ''))) return;
+    if (stack.some((s) => s.skip || s.hidden)) return;
+    total += 1;
+    for (const s of stack) textIn.set(s.ord, (textIn.get(s.ord) || 0) + 1);
+  };
+  while ((m = re.exec(html))) {
+    if (!inRanges(comments, last)) countText(html.slice(last, m.index).replace(/<!--[\s\S]*?-->/g, '').replace(/<!--[\s\S]*$/, '').replace(/^[\s\S]*?-->/, ''));
+    last = re.lastIndex;
+    const [, closing, tag, attrs] = m;
+    const lower = tag.toLowerCase();
+    if (!closing) ord += 1;
+    if (inRanges(comments, m.index)) { if (!closing && DOC_BLOCK_TAGS.test(lower) && isWideFixed(attrs)) wide.add(ord); continue; }
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i].tag !== lower) continue;
+        stack.splice(i);
+        break;
+      }
+      continue;
+    }
+    if (VOID_TAGS.test(lower) || /\/\s*$/.test(attrs)) continue;
+    const hidden = /\bdisplay\s*:\s*none\b/i.test(readStyle(attrs)) || /\bmso-hide\s*:\s*all\b/i.test(readStyle(attrs));
+    const skip = /^(?:head|style|script|title)$/.test(lower);
+    stack.push({ tag: lower, ord, hidden, skip });
+    if (DOC_BLOCK_TAGS.test(lower)) { blocks.set(ord, lower); if (isWideFixed(attrs)) wide.add(ord); }
+  }
+  const frame = new Set(wide);
+  if (total > 0) for (const [o] of blocks) if (textIn.get(o) === total) frame.add(o);
+  return frame;
+}
+/** Already-arabized email from older builds: take dir off <html>/<body>/frame (Samsung cut-off). */
+function stripFrameDir(html) {
+  const frame = frameOrdinals(html);
+  let ord = -1;
+  let changed = false;
+  const out = String(html).replace(new RegExp(TAG_RE_SOURCE, 'gi'), (m, closing, tag, attrs) => {
+    if (closing) return m;
+    ord += 1;
+    const lower = tag.toLowerCase();
+    if (!(lower === 'html' || lower === 'body' || frame.has(ord))) return m;
+    let next = attrs.replace(/\sdir\s*=\s*(["']?)rtl\1/i, '');
+    if (lower === 'body') next = next.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/i, (_f, q, body) => `style=${q}${body.replace(/\s*direction\s*:\s*rtl\s*;?/gi, ' ').replace(/^\s+/, '')}${q}`);
+    if (next === attrs) return m;
+    changed = true;
+    return `<${tag}${next}>`;
+  });
+  return { html: out, changed };
+}
+
+function applyDocumentRtl(html, opts = {}) {
+  const lang = String(opts.lang || 'ar').replace(/[^a-zA-Z_-]/g, '').replace('_', '-') || 'ar';
+  const cssByClass = cssRulesByClass(html);
+  const keepIllustrations = opts.keepIllustrations !== false;
+
+  // Illustration classes found in the markup: their <style> rules keep the
+  // background where it is (mobile media queries included).
+  const frozenClasses = new Set();
+  if (keepIllustrations) {
+    for (const m of html.matchAll(/<([a-z][\w:-]*)\b([^>]*)>/gi)) {
+      if (/^(?:style|script|html|body)$/i.test(m[1])) continue;
+      if (!isIllustrationCard(m[2], cssByClass)) continue;
+      for (const c of (readAttr(m[2], 'class') || '').split(/\s+/).filter(Boolean)) {
+        if (/url\(/i.test(cssByClass.get(c) || '')) frozenClasses.add(c);
+      }
+    }
+  }
+
+  let out = html.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, (_m, open, css, close) => {
+    const mirrored = css.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, selector, body) => {
+      const frozen = selector.split(',').some((sel) => {
+        const last = sel.trim().match(/\.([\w-]+)$/);
+        return last && frozenClasses.has(last[1]);
+      });
+      return frozen ? rule : `${selector}{${mirrorCssForDocument(body)}}`;
+    });
+    return `${open}${mirrored}${close}`;
+  });
+
+  const stack = []; // open element tags; entries { tag, frozen }
+  let frozenDepth = 0;
+  const illustrations = [];
+  const frame = frameOrdinals(out);
+  let ord = -1;
+  out = out.replace(/<(\/?)([a-z][\w:-]*)([^>]*)>/gi, (m, closing, tag, attrs) => {
+    const lower = tag.toLowerCase();
+    if (!closing) ord += 1;
+    if (/^(?:style|script)$/i.test(lower)) return m;
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i].tag !== lower) continue;
+        for (const popped of stack.splice(i)) if (popped.frozen) frozenDepth -= 1;
+        break;
+      }
+      return m;
+    }
+    const selfClosing = VOID_TAGS.test(lower) || /\/\s*$/.test(attrs);
+    let next = attrs;
+    const startsFrozen = keepIllustrations && frozenDepth === 0 && !/^(?:html|body)$/.test(lower) && isIllustrationCard(attrs, cssByClass);
+
+    if (frozenDepth > 0 || startsFrozen) {
+      if (startsFrozen) {
+        next = setAttr(next, 'dir', 'ltr', { overwrite: true });
+        illustrations.push((readAttr(attrs, 'class') || lower).split(/\s+/)[0]);
+      } else if (DOC_TEXT_TAGS.test(lower)) {
+        next = ensureTextRight(setAttr(next, 'dir', 'rtl', { overwrite: true }));
+      }
+    } else {
+      if (/\bstyle\s*=/i.test(next)) {
+        next = next.replace(/\bstyle\s*=\s*(["'])([\s\S]*?)\1/i, (_f, q, body) => `style=${q}${mirrorCssForDocument(body)}${q}`);
+      }
+      if (/\balign\s*=/i.test(next)) next = flipAlignAttr(next);
+      if (lower === 'html') {
+        // lang only: dir on <html>/<body>/frame cuts the email on Samsung (see frameOrdinals).
+        next = setAttr(next, 'lang', lang, { overwrite: true });
+      } else if (lower === 'body') {
+        // no dir, no direction — see above
+      } else if (DOC_BLOCK_TAGS.test(lower) && !frame.has(ord)) {
+        next = setAttr(next, 'dir', 'rtl');
+      }
+    }
+    if (!selfClosing) {
+      stack.push({ tag: lower, frozen: startsFrozen });
+      if (startsFrozen) frozenDepth += 1;
+    }
+    return next === attrs ? m : `<${tag}${next}>`;
+  });
+  if (typeof opts.onReport === 'function') opts.onReport({ illustrations });
+  // The marker goes after the opening <html> (doctype stays first).
+  return markRtlApplied(out, 'document');
+}
+
+// An email that is already arabized as a whole: the RetKit document marker,
+// or dir="rtl" on <html>/<body> (a hand-made AR version, or ours after
+// MoEngage dropped the HTML comment). Such an email is left as it is.
+const RTL_DEFAULT_LANGUAGES_DOC = new Set(['ar', 'arc', 'dv', 'fa', 'he', 'ps', 'sd', 'ug', 'ur', 'yi']);
+function isArabizedDocument(html) {
+  const source = String(html || '');
+  if (getAppliedRtlMode(source) === 'document') return true;
+  if (/<(?:html|body)\b[^>]*\bdir\s*=\s*(["']?)rtl\1/i.test(source)) return true;
+  // Since 26.11 the document mode leaves <html>/<body> without dir (Samsung). If MoEngage
+  // dropped the marker comment: lang="ar|ur|fa|he…" on <html> + many dir="rtl" blocks.
+  const htmlLang = (source.match(/<html\b[^>]*\blang\s*=\s*["']?([a-z]{2,3})/i) || [])[1];
+  if (htmlLang && RTL_DEFAULT_LANGUAGES_DOC.has(htmlLang.toLowerCase())) {
+    return (source.match(/<(?:table|td|div|p|h[1-6])\b[^>]*\bdir\s*=\s*["']?rtl/gi) || []).length >= 3;
+  }
+  return false;
+}
+
 function applyRtl(html, opts = {}) {
   if (!html || typeof html !== 'string') return html;
   const mode = normalizeRtlMode(opts);
+  // Already arabized → never arabize again (any mode) and never error out.
+  if (isArabizedDocument(html)) {
+    // Old builds put dir on <html>/<body>/frame — the email is cut on Samsung.
+    // Take it off (only there); the rest of the arabization stays as is.
+    const repaired = opts.repairFrame === false ? { html, changed: false } : stripFrameDir(html);
+    if (typeof opts.onReport === 'function') opts.onReport({ alreadyRtl: true, frameFixed: repaired.changed, illustrations: [] });
+    return repaired.html;
+  }
   const appliedMode = getAppliedRtlMode(html);
   if (appliedMode) {
     if (appliedMode === mode) return html;
+    // A fragment RTL-ed in another mode is still RTL: a full arabization on
+    // top would mirror sides twice. Keep it, say so.
+    if (mode === 'document') {
+      if (typeof opts.onReport === 'function') opts.onReport({ alreadyRtl: true, appliedMode, illustrations: [] });
+      return html;
+    }
     throw createRtlModeConflict(appliedMode, mode);
   }
   // v1/data-retkit-rtl had no mode metadata. A second pass cannot safely
   // infer whether physical sides were already swapped, so require Original.
-  if (hasRtlAppliedMarker(html)) throw createRtlModeConflict('legacy/unknown', mode);
+  if (hasRtlAppliedMarker(html)) {
+    if (mode === 'document') {
+      if (typeof opts.onReport === 'function') opts.onReport({ alreadyRtl: true, appliedMode: 'legacy', illustrations: [] });
+      return html;
+    }
+    throw createRtlModeConflict('legacy/unknown', mode);
+  }
   if (looksLikeLegacyRtlOutput(html)) {
+    if (mode === 'document') {
+      if (typeof opts.onReport === 'function') opts.onReport({ alreadyRtl: true, appliedMode: 'mirror', illustrations: [] });
+      return html;
+    }
     if (mode !== 'mirror') throw createRtlModeConflict('mirror', mode);
     return markRtlApplied(html, 'mirror');
   }
+  if (mode === 'document') return applyDocumentRtl(html, opts);
   let out = html;
 
   // Legacy cleanup is explicit. Unmarked dir="rtl" in a fresh source can be

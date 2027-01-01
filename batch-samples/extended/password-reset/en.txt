@@ -1,0 +1,9 @@
+Subject: Reset your password
+
+{{Password reset}}
+
+{{Dear Trader,}}
+
+{{We received a request to reset your password. The link is valid for 1 hour.}}
+
+{{Reset password}}

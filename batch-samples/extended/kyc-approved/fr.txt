@@ -1,0 +1,11 @@
+Objet: Vos documents sont approuvés
+
+{{Documents approuvés}}
+
+{{Cher trader,}}
+
+{{Nous avons vérifié vos documents et votre compte.}}
+
+{{Vous pouvez désormais déposer et retirer sans limites.}}
+
+{{Aller au compte}}

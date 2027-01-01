@@ -1,0 +1,13 @@
+Asunto: Un regalo te espera en tu cuenta
+
+Title: {{Un regalo para ti}}
+
+{{Estimado trader:}}
+
+{{Hemos añadido un regalo a tu cuenta.}}
+
+{{Opera con cualquier activo para usarlo.}}
+
+Highlight: {{El regalo caduca el domingo.}}
+
+Button: {{Obtener regalo}}

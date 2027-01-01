@@ -1,0 +1,11 @@
+Assunto: Seu depósito não foi concluído
+
+{{Depósito recusado}}
+
+{{Caro trader,}}
+
+{{Seu banco recusou o pagamento.}}
+
+{{Tente outro cartão ou método de pagamento.}}
+
+{{Tentar novamente}}

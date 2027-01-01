@@ -1,0 +1,15 @@
+Assunto: Não foi possível verificar seus documentos
+
+{{Documentos não aceitos}}
+
+{{Caro trader,}}
+
+{{Infelizmente, não foi possível aceitar os documentos enviados.}}
+
+{{A foto estava desfocada ou parte do documento estava cortada.}}
+
+{{Envie uma foto nítida do documento inteiro.}}
+
+Note: {{A verificação costuma levar até 24 horas.}}
+
+{{Enviar novamente}}

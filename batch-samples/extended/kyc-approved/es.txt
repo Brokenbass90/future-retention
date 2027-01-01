@@ -1,0 +1,11 @@
+Asunto: Tus documentos han sido aprobados
+
+{{Documentos aprobados}}
+
+{{Estimado trader:}}
+
+{{Hemos revisado tus documentos y verificado tu cuenta.}}
+
+{{Ahora puedes depositar y retirar sin límites.}}
+
+{{Ir a mi cuenta}}
